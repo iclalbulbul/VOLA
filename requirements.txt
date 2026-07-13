@@ -1,0 +1,24 @@
+# --- Derin öğrenme ---
+torch>=2.2.0            # CUDA 12.x destekli sürümü kendi makinenizde pip komutuyla kurun:
+                         # pip install torch --index-url https://download.pytorch.org/whl/cu121
+monai[all]>=1.3.0        # tıbbi görüntü segmentasyonu için transform + model kütüphanesi
+
+# --- Tıbbi görüntü okuma/işleme ---
+SimpleITK>=2.3.1         # DICOM/MHD/NIfTI okuma
+pydicom>=2.4.4            # DICOM meta veri işleme, anonimleştirme kontrolü
+nibabel>=5.2.0             # NIfTI okuma/yazma
+
+# --- 3B mesh üretimi ve görselleştirme ---
+scikit-image>=0.22.0      # marching cubes
+pyvista>=0.43.0             # VTK üzerine kurulu, kolay 3B render
+vtk>=9.3.0                    # PyVista'nın altyapısı, gerekirse doğrudan erişim için
+
+# --- Yardımcı ---
+numpy>=1.26.0
+pandas>=2.2.0
+matplotlib>=3.8.0
+tqdm>=4.66.0
+pyyaml>=6.0.1
+
+# --- Deney takibi (opsiyonel ama önerilir) ---
+tensorboard>=2.16.0

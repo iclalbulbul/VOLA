@@ -1,0 +1,118 @@
+"""
+Eğitilmiş modeli kullanarak bir hasta üzerinde tahmin yapma ve sonucu
+3B mesh + görselleştirmeye çevirme.
+
+Akış:
+  1) Bir hastanın BT görüntüsünü oku, aynı ön işleme pipeline'ından geçir
+     (eğitimde kullandığımız Spacingd/ScaleIntensityRanged ile AYNI olmalı,
+     yoksa model tutarsız girdi görür)
+  2) Eğitilmiş model ağırlıklarını (best_model.pth) yükle
+  3) sliding_window_inference ile TÜM hacim üzerinde tahmin yap
+  4) Çıkan olasılık haritasından argmax alarak kesin sınıf haritasına çevir
+     (her voxel için: 0=arka plan, 1=tümör)
+  5) Aynı ön işlenmiş görüntüden, basit bir HU eşiklemesiyle KABA bir
+     akciğer konturu çıkar (görsel bağlam için, tanısal değildir)
+  6) Akciğer + tümör maskelerini birleştirip mesh_export.py ile 3B yüzeye çevir
+  7) scene_render.py ile görselleştir
+
+Çalıştırma:
+  python -m src.inference.predict_and_visualize --patient lung_003
+"""
+
+import os
+import argparse
+import yaml
+import torch
+import numpy as np
+from monai.inferers import sliding_window_inference
+
+from src.data.preprocessing import get_val_transforms
+from src.models.unet3d import build_model
+from src.visualization.mesh_export import export_all_structures
+from src.visualization.scene_render import render_scene
+from src.visualization.lung_context import get_lung_context_mask
+
+
+def predict_single_patient(cfg: dict, patient_id: str, device: torch.device):
+    """Tek bir hasta için tahmin yapar.
+
+    Dönüş: (tumor_mask, spacing, image_np)
+      tumor_mask: (D, H, W) uint8, 0=arka plan, 1=tümör
+      spacing: (x, y, z) mm cinsinden voxel aralığı
+      image_np: (D, H, W) float, model girdisi olan normalize edilmiş görüntü
+                (akciğer konturu çıkarımı için de kullanılacak)
+    """
+
+    image_path = os.path.join(cfg["paths"]["images_dir"], f"{patient_id}.nii.gz")
+    label_path = os.path.join(cfg["paths"]["labels_dir"], f"{patient_id}.nii.gz")
+
+    if not os.path.exists(image_path):
+        raise FileNotFoundError(f"Görüntü bulunamadı: {image_path}")
+
+    val_transforms = get_val_transforms(cfg["preprocessing"])
+    data = val_transforms({"image": image_path, "label": label_path})
+
+    image_tensor = data["image"].unsqueeze(0).to(device)
+
+    model = build_model(cfg, device)
+    checkpoint_path = os.path.join(cfg["paths"]["checkpoint_dir"], "best_model.pth")
+    model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+    model.eval()
+
+    patch_size = cfg["preprocessing"]["patch_size"]
+
+    with torch.no_grad():
+        output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
+
+    tumor_mask = torch.argmax(output, dim=1)[0].cpu().numpy().astype(np.uint8)
+    image_np = data["image"][0].numpy()
+    spacing = data["image"].meta["pixdim"][1:4].tolist()
+
+    return tumor_mask, tuple(spacing), image_np
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--patient", type=str, required=True,
+                         help="Hasta dosya adı, uzantısız (örn: lung_003)")
+    args = parser.parse_args()
+
+    with open("configs/config.yaml", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Kullanılan cihaz: {device}")
+    print(f"Tahmin yapılacak hasta: {args.patient}")
+
+    tumor_mask, spacing, image_np = predict_single_patient(cfg, args.patient, device)
+
+    tumor_voxel_count = int((tumor_mask == 1).sum())
+    print(f"Tahmin edilen tümör voxel sayısı: {tumor_voxel_count}")
+    if tumor_voxel_count == 0:
+        print("[UYARI] Model bu hastada hiç tümör tahmin etmedi. "
+              "Başka bir hasta deneyin ya da modelin daha fazla eğitilmesi gerekebilir.")
+
+    print("Kaba akciğer konturu çıkarılıyor (görsel bağlam için, tanısal değildir)...")
+    hu_min = cfg["preprocessing"]["hu_window_min"]
+    hu_max = cfg["preprocessing"]["hu_window_max"]
+    lung_mask = get_lung_context_mask(image_np, hu_min, hu_max)
+    print(f"Akciğer konturu voxel sayısı: {int(lung_mask.sum())}")
+
+    vis_mask = np.zeros_like(tumor_mask, dtype=np.uint8)
+    vis_mask[lung_mask] = 1
+    vis_mask[tumor_mask == 1] = 2
+
+    structures_cfg = {
+        "lung": {**cfg["visualization"]["multi_organ_structures"]["lung"], "label_value": 1},
+        "tumor": {**cfg["visualization"]["tumor_only_structures"]["tumor"], "label_value": 2},
+    }
+
+    print("Mesh üretiliyor...")
+    export_all_structures(vis_mask, spacing, structures_cfg, cfg["paths"]["mesh_output_dir"])
+
+    print("Görselleştirme açılıyor...")
+    render_scene(cfg["paths"]["mesh_output_dir"], structures_cfg)
+
+
+if __name__ == "__main__":
+    main()

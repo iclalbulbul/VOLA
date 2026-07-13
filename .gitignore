@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+venv/
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+outputs/checkpoints/*
+!outputs/checkpoints/.gitkeep
+outputs/meshes/*
+!outputs/meshes/.gitkeep
+.ipynb_checkpoints/
