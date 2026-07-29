@@ -18,14 +18,16 @@ Akış:
 Çalıştırma:
   python -m src.inference.predict_and_visualize --patient lung_003
 """
-
+import nibabel as nib
+from monai.transforms import Invertd
+from src.data.preprocessing import get_val_transforms, get_inference_transforms
 import os
 import argparse
 import yaml
 import torch
 import numpy as np
 from monai.inferers import sliding_window_inference
-
+from src.data.preprocessing import get_val_transforms, get_inference_transforms
 from src.data.preprocessing import get_val_transforms
 from src.models.unet3d import build_model
 from src.visualization.mesh_export import export_all_structures
@@ -96,6 +98,7 @@ def main():
     hu_min = cfg["preprocessing"]["hu_window_min"]
     hu_max = cfg["preprocessing"]["hu_window_max"]
     lung_mask = get_lung_context_mask(image_np, hu_min, hu_max)
+    tumor_mask = postprocess_tumor_mask(tumor_mask, lung_mask)
     print(f"Akciğer konturu voxel sayısı: {int(lung_mask.sum())}")
 
     vis_mask = np.zeros_like(tumor_mask, dtype=np.uint8)
@@ -113,6 +116,118 @@ def main():
     print("Görselleştirme açılıyor...")
     render_scene(cfg["paths"]["mesh_output_dir"], structures_cfg)
 
+def postprocess_tumor_mask(tumor_mask, lung_mask, min_component_size=20):
+    """Tümör tahminini iyileştirir:
+    1) Akciğer dışında kalan tüm 'tümör' tahminlerini eler (en büyük kazanım)
+    2) Çok küçük, muhtemelen gürültü olan bağlantılı bileşenleri eler
+    """
+    from scipy import ndimage
+    import numpy as np
+
+    # 1) Akciğer dışını ele
+    tumor_mask = tumor_mask.copy()
+    tumor_mask[~lung_mask] = 0
+
+    # 2) Küçük gürültü bileşenlerini ele
+    labeled, num = ndimage.label(tumor_mask)
+    if num > 0:
+        sizes = ndimage.sum(tumor_mask, labeled, range(1, num + 1))
+        for i, size in enumerate(sizes):
+            if size < min_component_size:
+                tumor_mask[labeled == (i + 1)] = 0
+
+    return tumor_mask
+
+def predict_from_filepath(cfg: dict, image_path: str, device: torch.device, model=None):
+    """Kullanıcının seçtiği HERHANGİ bir BT dosyası için tahmin yapar.
+
+    predict_single_patient'tan farkı: config'teki sabit veri klasörüne değil,
+    verilen tam dosya yoluna bakar ve etiket dosyası gerektirmez.
+    """
+    inference_transforms = get_inference_transforms(cfg["preprocessing"])
+    data = inference_transforms({"image": image_path})
+    image_tensor = data["image"].unsqueeze(0).to(device)
+
+    if model is None:
+        model = build_model(cfg, device)
+        checkpoint_path = os.path.join(cfg["paths"]["checkpoint_dir"], "best_model.pth")
+        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+    model.eval()
+
+    patch_size = cfg["preprocessing"]["patch_size"]
+    with torch.no_grad():
+        output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
+
+    tumor_mask = torch.argmax(output, dim=1)[0].cpu().numpy().astype(np.uint8)
+    image_np = data["image"][0].numpy()
+    spacing = data["image"].meta["pixdim"][1:4].tolist()
+
+    return tumor_mask, tuple(spacing), image_np, model
+
+def predict_with_probability(cfg: dict, image_path: str, device: torch.device, model=None):
+    """2B kesit görselleştirmesi için: kesin maske yerine, her voxel için
+    tümör OLASILIĞINI (0-1 arası, sürekli değer) döndürür -- ısı haritası
+    (heatmap) çizebilmek için kesin maskeden daha zengin bilgi taşır.
+
+    Dönüş: (image_np, tumor_prob, spacing, model)
+    """
+    inference_transforms = get_inference_transforms(cfg["preprocessing"])
+    data = inference_transforms({"image": image_path})
+    image_tensor = data["image"].unsqueeze(0).to(device)
+
+    if model is None:
+        model = build_model(cfg, device)
+        checkpoint_path = os.path.join(cfg["paths"]["checkpoint_dir"], "best_model.pth")
+        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+    model.eval()
+
+    patch_size = cfg["preprocessing"]["patch_size"]
+    with torch.no_grad():
+        output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
+        prob = torch.softmax(output, dim=1)[0]  # (C, D, H, W)
+
+    tumor_prob = prob[1].cpu().numpy()  # kanal 1 = tümör olasılığı
+    image_np = data["image"][0].numpy()
+    spacing = data["image"].meta["pixdim"][1:4].tolist()
+
+    return image_np, tumor_prob, tuple(spacing), model
+
+def predict_full_resolution(cfg: dict, image_path: str, device: torch.device, model=None):
+    """Tahmini üretir ve ORİJİNAL BT çözünürlüğüne geri hizalar.
+
+    Yöntem: MONAI'nin Invertd'i yerine elle 'zoom' -- çünkü tek fark spacing
+    değişimi (crop kullanmıyoruz), bu da basit bir oransal yeniden
+    örneklemeyle geri alınabilir.
+    """
+    from scipy.ndimage import zoom
+    from src.data.preprocessing import get_inference_transforms_full
+
+    inference_transforms = get_inference_transforms_full(cfg["preprocessing"])
+    data = inference_transforms({"image": image_path})
+    image_tensor = data["image"].unsqueeze(0).to(device)
+
+    if model is None:
+        model = build_model(cfg, device)
+        checkpoint_path = os.path.join(cfg["paths"]["checkpoint_dir"], "best_model.pth")
+        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+    model.eval()
+
+    patch_size = cfg["preprocessing"]["patch_size"]
+    with torch.no_grad():
+        output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
+        prob = torch.softmax(output, dim=1)[0].cpu().numpy()  # (C, D', H', W')
+
+    orig_img = nib.load(image_path)
+    orig_shape = orig_img.shape  # (D, H, W) -- hastanın orijinal voxel sayısı
+    spacing = orig_img.header.get_zooms()[:3]
+
+    zoom_factors = [o / p for o, p in zip(orig_shape, prob.shape[1:])]
+    full_res_prob = np.stack([
+        zoom(prob[c], zoom_factors, order=1) for c in range(prob.shape[0])
+    ])
+    full_res_mask = np.argmax(full_res_prob, axis=0).astype(np.uint8)
+
+    return full_res_mask, tuple(spacing), model
 
 if __name__ == "__main__":
     main()

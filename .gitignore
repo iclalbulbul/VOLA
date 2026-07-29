@@ -10,3 +10,5 @@ outputs/checkpoints/*
 outputs/meshes/*
 !outputs/meshes/.gitkeep
 .ipynb_checkpoints/
+install.log
+*.log

@@ -82,3 +82,41 @@ def get_val_transforms(cfg: dict) -> Compose:
         CropForegroundd(keys=["image", "label"], source_key="image"),
         ToTensord(keys=["image", "label"]),
     ])
+
+def get_inference_transforms(cfg: dict) -> Compose:
+    """Kullanıcının kendi yüklediği, etiketi OLMAYAN BT görüntüleri için.
+
+    get_val_transforms'tan farkı: sadece 'image' anahtarını işler, 'label'
+    beklemez -- çünkü gerçek kullanımda (bir doktorun yeni bir hastanın BT'sini
+    yüklemesi) henüz bir "doğru cevap" maskesi yoktur, onu biz üreteceğiz.
+    """
+    spacing = cfg["target_spacing"]
+    hu_min = cfg["hu_window_min"]
+    hu_max = cfg["hu_window_max"]
+
+    return Compose([
+        LoadImaged(keys=["image"]),
+        EnsureChannelFirstd(keys=["image"]),
+        Spacingd(keys=["image"], pixdim=spacing, mode="bilinear"),
+        ScaleIntensityRanged(keys=["image"], a_min=hu_min, a_max=hu_max, b_min=0.0, b_max=1.0, clip=True),
+        CropForegroundd(keys=["image"], source_key="image"),
+        ToTensord(keys=["image"]),
+    ])
+
+def get_inference_transforms_full(cfg: dict) -> Compose:
+    """Tam-hacim tahmin için: CropForegroundd YOK, böylece boyut değişimi
+    sadece Spacingd'den kaynaklanır ve geri çevirmesi basit bir oran
+    hesabıyla (zoom) yapılabilir -- MONAI'nin kırılgan Invertd mekanizmasına
+    ihtiyaç duymadan.
+    """
+    spacing = cfg["target_spacing"]
+    hu_min = cfg["hu_window_min"]
+    hu_max = cfg["hu_window_max"]
+
+    return Compose([
+        LoadImaged(keys=["image"]),
+        EnsureChannelFirstd(keys=["image"]),
+        Spacingd(keys=["image"], pixdim=spacing, mode="bilinear"),
+        ScaleIntensityRanged(keys=["image"], a_min=hu_min, a_max=hu_max, b_min=0.0, b_max=1.0, clip=True),
+        ToTensord(keys=["image"]),
+    ])
