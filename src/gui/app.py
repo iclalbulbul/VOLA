@@ -892,6 +892,15 @@ class LungViewerApp(QMainWindow):
         self.capture_count_label.setObjectName("navSubtitle")
         viewer_toolbar.addWidget(self.capture_count_label)
 
+        self.vr_btn = QPushButton("🥽 VR'da Aç")
+        self.vr_btn.setFixedHeight(28)
+        self.vr_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.vr_btn.setToolTip(
+            "Sahneyi sistem tarayıcısında WebXR ile açar (VR başlığı gerekir)"
+        )
+        self.vr_btn.clicked.connect(self.on_open_vr)
+        viewer_toolbar.addWidget(self.vr_btn)
+
         self.clear_captures_btn = QPushButton("Temizle")
         self.clear_captures_btn.setFixedHeight(28)
         self.clear_captures_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -1345,6 +1354,32 @@ class LungViewerApp(QMainWindow):
 
         self._update_measurements(mesh_dir)
         self._switch_page("structures")
+
+    def on_open_vr(self):
+        """Sahneyi sistem tarayıcısında WebXR (VR) modunda açar.
+
+        Uygulama içindeki QtWebEngine Chromium 83 tabanlı ve WebXR'ı
+        desteklemiyor; bu yüzden VR ancak dış tarayıcıda mümkün. Sunucu zaten
+        localhost:8766'da çalıştığından ek bir kurulum gerekmiyor.
+        """
+        if not getattr(self, "_scene_ready", False):
+            QMessageBox.warning(self, "Uyarı", "Önce bir sahne oluşturmalısınız.")
+            return
+
+        import webbrowser
+
+        self._start_viewer_server(VIEWER_DIR, port=8766)
+        url = f"http://localhost:8766/index.html?model=model/{SCENE_GLB_NAME}&vr=1"
+        webbrowser.open(url)
+
+        QMessageBox.information(
+            self, "VR Görünümü",
+            "Sahne varsayılan tarayıcınızda açıldı.\n\n"
+            "Sağ alttaki 'ENTER VR' düğmesine basın.\n\n"
+            "Gereken: bilgisayara bağlı bir VR başlığı (Quest Link, SteamVR vb.) "
+            "ve WebXR destekleyen bir tarayıcı (Chrome / Edge).\n\n"
+            f"Adres: {url}"
+        )
 
     MAX_CAPTURES = 6
 
