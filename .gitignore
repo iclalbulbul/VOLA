@@ -12,3 +12,9 @@ outputs/meshes/*
 .ipynb_checkpoints/
 install.log
 *.log
+# --- Buyuk uretilen ciktilar (repoya girmemeli) ---
+outputs/
+build/
+dist/
+unity_webgl_build/
+*.spec

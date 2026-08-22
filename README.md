@@ -89,3 +89,18 @@ Not: Bu veri setleri büyük boyutlu olduğu için indirmeyi kendi bilgisayarın
 5. Eğitilen modelin çıktısını `src/visualization/mesh_export.py` ile mesh'e çevir
 6. `src/visualization/scene_render.py` ile PyVista'da görselleştir
 7. OMÜ verisi geldiğinde aynı pipeline'ı fine-tuning için kullan
+
+## PyInstaller Paketleme Notu
+
+PyInstaller ile oluşturulan `LungViewer` paketinde tümör tahmin modeli
+(`outputs/checkpoints/best_model.pth`) pakete dahil edilir ve bu model için
+internet bağlantısı gerekmez.
+
+`Detaylı Sahne Oluştur` özelliğinin ilk kullanımında TotalSegmentator
+modellerini indirmek için internet bağlantısı gerekir. İndirme birkaç dakika
+sürebilir. Modeller kullanıcının standart önbellek klasörüne
+(`%USERPROFILE%\\.totalsegmentator`) kaydedilir. Sonraki kullanımlarda tekrar
+indirme yapılmaz.
+
+PyInstaller `--onedir` çıktısı `dist/LungViewer/` klasörünün tamamıdır; yalnızca
+`LungViewer.exe` dosyasını tek başına taşımayın.
