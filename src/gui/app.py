@@ -49,7 +49,7 @@ from src.visualization.mesh_export import export_scene_as_gltf
 from PyQt5.QtCore import QThread, pyqtSignal, QEvent, QPointF, QUrl
 from PyQt5.QtWidgets import QProgressDialog
 from PyQt5.QtCore import QTimer
-from PyQt5.QtGui import QPainter, QColor, QPen
+from PyQt5.QtGui import QPainter, QColor, QPen, QImage
 from PyQt5.QtWidgets import QDialog
 from PyQt5.QtWidgets import QSizePolicy
 from PyQt5.QtWebEngineWidgets import QWebEngineView, QWebEngineSettings
@@ -535,6 +535,7 @@ class LungViewerApp(QMainWindow):
         self.tumor_color = (1.0, 0.0, 0.0)
         self._last_ct_filepath = None      # PDF raporunda gosterilir
         self._last_measurements = None     # son tumor olcumleri
+        self._captured_images = []         # rapora girecek 3B goruntuler
         self.slice_tool_mode = "browse"
 
         # 2B kesit döndürme/zoom durumları
@@ -877,8 +878,29 @@ class LungViewerApp(QMainWindow):
         self.export_glb_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.export_glb_btn.clicked.connect(self.on_export_glb)
         viewer_toolbar.addWidget(self.export_glb_btn)
+
+        # Kullanıcı modeli istediği açıya/ayara getirdikten sonra görüntü yakalar;
+        # rapora bu yakalananlar girer.
+        self.capture_btn = QPushButton("📷 Görüntü Yakala")
+        self.capture_btn.setFixedHeight(28)
+        self.capture_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.capture_btn.setToolTip("Sahnenin o anki görünümünü rapora eklemek üzere kaydeder")
+        self.capture_btn.clicked.connect(self.on_capture_scene)
+        viewer_toolbar.addWidget(self.capture_btn)
+
+        self.capture_count_label = QLabel("0 görüntü")
+        self.capture_count_label.setObjectName("navSubtitle")
+        viewer_toolbar.addWidget(self.capture_count_label)
+
+        self.clear_captures_btn = QPushButton("Temizle")
+        self.clear_captures_btn.setFixedHeight(28)
+        self.clear_captures_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.clear_captures_btn.clicked.connect(self.on_clear_captures)
+        viewer_toolbar.addWidget(self.clear_captures_btn)
+
         viewer_toolbar.addStretch()
         layout.addLayout(viewer_toolbar)
+        self._update_capture_label()
 
         self.viewer_webview = QWebEngineView()
         self.viewer_webview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -1292,6 +1314,61 @@ class LungViewerApp(QMainWindow):
         self._update_measurements(mesh_dir)
         self._switch_page("structures")
 
+    MAX_CAPTURES = 6
+
+    def on_capture_scene(self):
+        """3B sahnenin o anki görünümünü yakalayıp rapor listesine ekler."""
+        if not getattr(self, "_scene_ready", False):
+            QMessageBox.warning(self, "Uyarı", "Önce bir sahne oluşturmalısınız.")
+            return
+
+        if len(self._captured_images) >= self.MAX_CAPTURES:
+            QMessageBox.information(
+                self, "Sınır",
+                f"En fazla {self.MAX_CAPTURES} görüntü eklenebilir.\n"
+                "Yeni görüntü için önce 'Temizle' deyin."
+            )
+            return
+
+        # QWebEngineView.grab() WebGL sahnesinde boş dönebiliyor; görüntüyü
+        # doğrudan canvas'tan (toDataURL) alıyoruz.
+        self.viewer_webview.page().runJavaScript(
+            "window.captureScene ? window.captureScene() : null",
+            self._on_scene_captured,
+        )
+
+    def _on_scene_captured(self, data_url):
+        if not data_url or not isinstance(data_url, str) or "," not in data_url:
+            QMessageBox.warning(
+                self, "Yakalanamadı",
+                "Sahne görüntüsü alınamadı. Model yüklendiğinden emin olun."
+            )
+            return
+
+        import base64
+
+        raw = base64.b64decode(data_url.split(",", 1)[1])
+        image = QImage()
+        if not image.loadFromData(raw, "PNG") or image.isNull():
+            QMessageBox.warning(self, "Yakalanamadı", "Görüntü çözümlenemedi.")
+            return
+
+        self._captured_images.append(image)
+        self._update_capture_label()
+        self.status_label.setText(
+            f"Görüntü yakalandı ({len(self._captured_images)}). "
+            "Modeli çevirip yeni açılardan da ekleyebilirsiniz."
+        )
+
+    def on_clear_captures(self):
+        self._captured_images.clear()
+        self._update_capture_label()
+
+    def _update_capture_label(self):
+        count = len(self._captured_images)
+        self.capture_count_label.setText(f"{count} görüntü")
+        self.clear_captures_btn.setEnabled(count > 0)
+
     def on_export_report(self):
         """Ölçümleri ve 3B sahne görüntüsünü tek bir PDF raporunda toplar."""
         if not getattr(self, "_last_scene_structures_cfg", None):
@@ -1316,18 +1393,12 @@ class LungViewerApp(QMainWindow):
         try:
             from src.analysis.report import save_pdf
 
-            scene_image = None
-            if getattr(self, "_scene_ready", False):
-                pixmap = self.viewer_webview.grab()
-                if not pixmap.isNull():
-                    scene_image = pixmap.toImage()
-
             save_pdf(
                 output_path,
                 self._last_ct_filepath,
                 getattr(self, "_last_measurements", None),
                 self._last_scene_structures_cfg,
-                scene_image,
+                self._captured_images,
             )
         except Exception as error:
             QMessageBox.critical(self, "Hata", f"Rapor oluşturulamadı:\n{error}")
