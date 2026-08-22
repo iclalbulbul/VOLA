@@ -1,7 +1,39 @@
 {
-    "chat.tools.terminal.autoApprove": {
-        "&": true
-    },
-    "python.defaultInterpreterPath": "c:\\Users\\iclal\\Downloads\\lung_ct_project\\venv\\Scripts\\python.exe",
-    "python.terminal.activateEnvironment": true
+  // dist/ ve venv/ icinde on binlerce paket dosyasi var; Pylance hepsini
+  // indekslemeye calisinca cokuyordu ("connection to server is erroring").
+  // Bu klasorler uygulama kodu degil, taranmalarina gerek yok.
+  "python.analysis.exclude": [
+    "**/dist/**",
+    "**/build/**",
+    "**/venv/**",
+    "**/outputs/**",
+    "**/data/**",
+    "**/__pycache__/**"
+  ],
+  "python.analysis.indexing": true,
+  "python.analysis.autoSearchPaths": true,
+
+  "files.exclude": {
+    "**/__pycache__": true
+  },
+
+  // Dosya izleyicisini de sinirla: dist/ olusurken VS Code binlerce
+  // degisiklik olayi isliyor ve arayuz donuyor.
+  "files.watcherExclude": {
+    "**/dist/**": true,
+    "**/build/**": true,
+    "**/venv/**": true,
+    "**/outputs/**": true,
+    "**/data/**": true
+  },
+
+  "search.exclude": {
+    "**/dist": true,
+    "**/build": true,
+    "**/venv": true,
+    "**/outputs": true,
+    "**/data": true
+  },
+
+  "python.defaultInterpreterPath": "${workspaceFolder}\\venv\\Scripts\\python.exe"
 }
