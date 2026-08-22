@@ -1,0 +1,261 @@
+"""LungViewer dagitim paketi olusturur (Windows).
+
+Neden PyInstaller ile her seyi paketlemiyoruz:
+  torch/MONAI/TotalSegmentator gibi dev kutuphanelerde PyInstaller'in
+  "Looking for dynamic libraries" adimi saatlerce suruyor ve donmus gibi
+  gorunuyor. Bunun yerine:
+    - gomulu (embeddable) Python indirilir  -> tasinabilir, dagitilabilir
+    - venv'deki site-packages oraya kopyalanir
+    - sadece KUCUK launcher PyInstaller ile exe'ye derlenir (saniyeler)
+
+ONEMLI: Proje venv'i site-packages iceriyor ama standart kutuphaneyi
+ICERMIYOR (o, sistemdeki Python'dan geliyor -- bu makinede Microsoft Store
+surumu, ki yeniden dagitilamaz). Gomulu Python bu sorunu cozer.
+
+Kullanim:
+    python packaging/build_package.py                    # mevcut venv ile
+    python packaging/build_package.py --venv C:\\cpu_venv  # CPU-only paket icin
+    python packaging/build_package.py --name LungViewer-CPU
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+PYTHON_VERSION = "3.11.9"
+EMBED_URL = (
+    f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
+    f"python-{PYTHON_VERSION}-embed-amd64.zip"
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Pakete girecek proje icerigi
+INCLUDE_DIRS = ["src", "configs"]
+INCLUDE_FILES = ["requirements.txt"]
+MODEL_FILE = Path("outputs") / "checkpoints" / "best_model.pth"
+
+# DIKKAT: burada "test"/"testing" gibi genel adlar KULLANILMAZ.
+# Bir onceki surumde bunlar vardi ve torch.testing / numpy.testing gibi
+# GERCEK alt modulleri sildi -> "ModuleNotFoundError: No module named
+# 'torch.testing'". Sadece her yerde guvenle silinebilecekler burada.
+PRUNE_NAMES = {"__pycache__"}
+
+# Yalnizca site-packages KOKUNDE silinecekler (alt paketlerde ayni adli
+# gercek moduller olabilir, oralara dokunulmaz).
+PRUNE_TOP_LEVEL = {"pip", "wheel", "PyInstaller", "pyinstaller", "_pyinstaller_hooks_contrib"}
+
+
+def log(message: str) -> None:
+    print(f"[paket] {message}", flush=True)
+
+
+def human(num_bytes: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if num_bytes < 1024:
+            return f"{num_bytes:.1f} {unit}"
+        num_bytes /= 1024
+    return f"{num_bytes:.1f} TB"
+
+
+def dir_size(path: Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+def fetch_embedded_python(cache_dir: Path) -> Path:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    archive = cache_dir / f"python-{PYTHON_VERSION}-embed-amd64.zip"
+    if archive.exists():
+        log(f"gomulu Python onbellekten: {archive.name}")
+        return archive
+
+    log(f"gomulu Python indiriliyor: {EMBED_URL}")
+    urllib.request.urlretrieve(EMBED_URL, archive)
+    return archive
+
+
+def prune_site_packages(site_packages: Path) -> None:
+    """Gereksiz dosyalari siler; kopyalama sonrasi calisir."""
+    removed = 0
+
+    for name in PRUNE_TOP_LEVEL:
+        target = site_packages / name
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+            removed += 1
+
+    for path in sorted(site_packages.rglob("*"), key=lambda p: -len(p.parts)):
+        try:
+            if path.is_dir() and path.name in PRUNE_NAMES:
+                shutil.rmtree(path, ignore_errors=True)
+                removed += 1
+            elif path.is_file() and path.suffix in (".pyc", ".pyo"):
+                path.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            pass
+    log(f"{removed} gereksiz oge temizlendi")
+
+
+def build_python_runtime(target: Path, source_venv: Path, cache_dir: Path) -> None:
+    runtime = target / "python"
+    runtime.mkdir(parents=True, exist_ok=True)
+
+    archive = fetch_embedded_python(cache_dir)
+    with zipfile.ZipFile(archive) as zf:
+        zf.extractall(runtime)
+    log("gomulu Python acildi")
+
+    # ._pth: gomulu Python'un arama yolunu belirler.
+    #   .              -> python/ klasoru
+    #   Lib\site-packages -> kopyalanan paketler
+    #   ..             -> UYGULAMA KOKU; "-m src.gui.app" bunun sayesinde bulunur
+    #   import site    -> paketlerin .pth dosyalari islensin (torch, numpy sart)
+    (runtime / f"python{PYTHON_VERSION[0]}{PYTHON_VERSION[2:4]}._pth").write_text(
+        "python311.zip\n.\nLib\\site-packages\n..\nimport site\n",
+        encoding="utf-8",
+    )
+
+    source_sp = source_venv / "Lib" / "site-packages"
+    if not source_sp.is_dir():
+        raise SystemExit(f"site-packages bulunamadi: {source_sp}")
+
+    log(f"paketler kopyalaniyor ({human(dir_size(source_sp))}) -- bu birkac dakika surer")
+    shutil.copytree(source_sp, runtime / "Lib" / "site-packages", dirs_exist_ok=True)
+    prune_site_packages(runtime / "Lib" / "site-packages")
+
+
+def copy_project(target: Path) -> None:
+    for name in INCLUDE_DIRS:
+        source = ROOT / name
+        if not source.is_dir():
+            continue
+        shutil.copytree(
+            source, target / name, dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        log(f"kopyalandi: {name}/")
+
+    for name in INCLUDE_FILES:
+        if (ROOT / name).is_file():
+            shutil.copy2(ROOT / name, target / name)
+
+    model_source = ROOT / MODEL_FILE
+    model_target = target / MODEL_FILE
+    model_target.parent.mkdir(parents=True, exist_ok=True)
+    if model_source.is_file():
+        shutil.copy2(model_source, model_target)
+        log(f"model eklendi: {MODEL_FILE.name} ({human(model_source.stat().st_size)})")
+    else:
+        log(f"UYARI: model bulunamadi: {model_source}")
+
+    # Uygulamanin yazacagi klasorler
+    for sub in ("outputs/unity_export", "outputs/meshes_combined", "outputs/totalseg_temp"):
+        (target / sub).mkdir(parents=True, exist_ok=True)
+
+
+def build_launcher(target: Path, app_name: str) -> None:
+    """Kucuk launcher'i exe'ye derler. Agir kutuphane icermedigi icin hizli."""
+    work = target.parent / "_launcher_build"
+    log("launcher derleniyor (PyInstaller)")
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "PyInstaller",
+            "--onefile", "--noconsole", "--clean",
+            "--name", app_name,
+            "--distpath", str(target),
+            "--workpath", str(work),
+            "--specpath", str(work),
+            str(ROOT / "packaging" / "launcher.py"),
+        ],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        print(result.stdout[-3000:])
+        print(result.stderr[-3000:])
+        raise SystemExit("launcher derlenemedi")
+
+    shutil.rmtree(work, ignore_errors=True)
+    log(f"launcher hazir: {app_name}.exe")
+
+
+def write_readme(target: Path, app_name: str, cpu_only: bool) -> None:
+    variant = "CPU (ekran karti gerektirmez)" if cpu_only else "GPU (NVIDIA CUDA)"
+    (target / "OKUBENI.txt").write_text(
+        f"""LungViewer - Akciger BT Tumor Analizi
+=====================================
+
+Surum: {variant}
+
+CALISTIRMA
+  {app_name}.exe dosyasina cift tiklayin. Kurulum gerekmez.
+
+ILK CALISTIRMA
+  "Detayli Sahne Olustur" ilk kez kullanildiginda TotalSegmentator model
+  agirliklarini internetten indirir (~1-2 GB, tek seferlik). Bu adim icin
+  internet baglantisi gerekir. Sonraki kullanimlarda cevrimdisi calisir.
+
+KLASORLER
+  python/    Uygulamanin kendi Python ortami -- SILMEYIN, TASIMAYIN
+  src/       Uygulama kodu
+  configs/   Ayarlar
+  outputs/   Uretilen sahneler, mesh'ler ve raporlar
+
+VR
+  "VR'da Ac" butonu sahneyi sistem tarayicinizda acar. VR basligi
+  bilgisayara bagli olmali (Quest Link, SteamVR vb.) ve tarayici
+  Chrome/Edge olmali.
+
+NOT
+  Uygulama klasorunu oldugu gibi kopyalayin; icindeki klasorlerin
+  yerlesimi degisirse baslatici calismaz.
+""",
+        encoding="utf-8",
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="LungViewer dagitim paketi olusturur")
+    parser.add_argument("--venv", default=str(ROOT / "venv"),
+                        help="Paketlenecek sanal ortam (varsayilan: proje venv'i)")
+    parser.add_argument("--name", default="LungViewer", help="Uygulama/exe adi")
+    parser.add_argument("--out", default=str(ROOT / "dist"), help="Cikti klasoru")
+    parser.add_argument("--cpu", action="store_true",
+                        help="Paketi CPU surumu olarak isaretle (OKUBENI metni)")
+    args = parser.parse_args()
+
+    source_venv = Path(args.venv).resolve()
+    target = Path(args.out).resolve() / args.name
+    cache_dir = Path(args.out).resolve() / "_cache"
+
+    if not source_venv.is_dir():
+        raise SystemExit(f"venv bulunamadi: {source_venv}")
+
+    log(f"kaynak venv : {source_venv}")
+    log(f"hedef klasor: {target}")
+
+    if target.exists():
+        log("onceki paket siliniyor")
+        shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True, exist_ok=True)
+
+    build_python_runtime(target, source_venv, cache_dir)
+    copy_project(target)
+    build_launcher(target, args.name)
+    write_readme(target, args.name, args.cpu)
+
+    log(f"BITTI -> {target}")
+    log(f"toplam boyut: {human(dir_size(target))}")
+    log(f"calistirmak icin: {target / (args.name + '.exe')}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
