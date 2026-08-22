@@ -12,6 +12,7 @@ tahmini üretip görselleştiriyor.
 import sys
 import os
 import shutil
+from datetime import datetime
 
 
 def _get_base_dir():
@@ -532,6 +533,8 @@ class LungViewerApp(QMainWindow):
         self.model = None
 
         self.tumor_color = (1.0, 0.0, 0.0)
+        self._last_ct_filepath = None      # PDF raporunda gosterilir
+        self._last_measurements = None     # son tumor olcumleri
         self.slice_tool_mode = "browse"
 
         # 2B kesit döndürme/zoom durumları
@@ -713,6 +716,10 @@ class LungViewerApp(QMainWindow):
         self.load_slices_btn = QPushButton("🩻 2B Kesit Analizi")
         self.load_slices_btn.clicked.connect(self.on_load_slices)
         file_layout.addWidget(self.load_slices_btn)
+
+        self.report_btn = QPushButton("📄 PDF Rapor Oluştur")
+        self.report_btn.clicked.connect(self.on_export_report)
+        file_layout.addWidget(self.report_btn)
 
         self.status_label = QLabel("Henuz bir goruntu yuklenmedi.")
         self.status_label.setWordWrap(True)
@@ -1146,6 +1153,7 @@ class LungViewerApp(QMainWindow):
         if not filepath:
             return
 
+        self._last_ct_filepath = filepath   # PDF raporunda hasta/dosya bilgisi için
         self._start_busy("TotalSegmentator çalışıyor, bu birkaç dakika sürebilir...")
 
         self.worker = Worker(self._compute_advanced_scene, filepath)
@@ -1283,6 +1291,49 @@ class LungViewerApp(QMainWindow):
 
         self._update_measurements(mesh_dir)
         self._switch_page("structures")
+
+    def on_export_report(self):
+        """Ölçümleri ve 3B sahne görüntüsünü tek bir PDF raporunda toplar."""
+        if not getattr(self, "_last_scene_structures_cfg", None):
+            QMessageBox.warning(
+                self, "Uyarı",
+                "Önce 'Detaylı Sahne Oluştur' ile bir sahne üretmelisiniz."
+            )
+            return
+
+        case = os.path.splitext(os.path.basename(self._last_ct_filepath or "rapor"))[0]
+        case = case.replace(".nii", "")
+        suggested = os.path.join(
+            BASE_DIR, "outputs", f"{case}_rapor_{datetime.now():%Y%m%d_%H%M}.pdf"
+        )
+
+        output_path, _ = QFileDialog.getSaveFileName(
+            self, "Raporu Kaydet", suggested, "PDF Dosyaları (*.pdf)"
+        )
+        if not output_path:
+            return
+
+        try:
+            from src.analysis.report import save_pdf
+
+            scene_image = None
+            if getattr(self, "_scene_ready", False):
+                pixmap = self.viewer_webview.grab()
+                if not pixmap.isNull():
+                    scene_image = pixmap.toImage()
+
+            save_pdf(
+                output_path,
+                self._last_ct_filepath,
+                getattr(self, "_last_measurements", None),
+                self._last_scene_structures_cfg,
+                scene_image,
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Hata", f"Rapor oluşturulamadı:\n{error}")
+            return
+
+        QMessageBox.information(self, "Rapor hazır", f"Rapor kaydedildi:\n{output_path}")
 
     def _update_measurements(self, mesh_dir: str):
         """Tümör ölçümlerini hesaplayıp Yapılar panelinde gösterir.

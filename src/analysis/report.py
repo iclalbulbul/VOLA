@@ -1,0 +1,126 @@
+"""PDF rapor üretimi.
+
+Qt'nin kendi PDF motorunu (QPdfWriter + QTextDocument) kullanır -- reportlab
+gibi ek bir bağımlılık GEREKTİRMEZ. Bu, paketleme aşamasında dağıtım
+boyutunu da düşük tutar.
+
+Rapor HTML olarak kurulur, sonra tek bir çağrıyla PDF'e basılır. 3B sahnenin
+ekran görüntüsü QTextDocument'a kaynak olarak eklenir.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+
+from PyQt5.QtCore import QMarginsF, QSizeF, QUrl
+from PyQt5.QtGui import QImage, QPageSize, QPdfWriter, QTextDocument
+
+
+STYLE = """
+<style>
+  body   { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1f28; }
+  h1     { font-size: 20pt; margin: 0 0 2pt 0; }
+  .sub   { color: #55606f; font-size: 9pt; margin: 0 0 14pt 0; }
+  h2     { font-size: 12pt; margin: 16pt 0 6pt 0; color: #1f4f9c; }
+  table  { border-collapse: collapse; width: 100%; }
+  td, th { padding: 6pt 10pt; font-size: 10pt; text-align: left; }
+  th     { background: #eef2f8; color: #1f4f9c; }
+  .k     { color: #55606f; }
+  .v     { font-weight: bold; }
+  tr.alt td { background: #f6f8fb; }
+  .note  { color: #7a8595; font-size: 8pt; margin-top: 18pt; }
+</style>
+"""
+
+
+def _rows(pairs, key_class="k"):
+    out = []
+    for index, (key, value) in enumerate(pairs):
+        cls = " class='alt'" if index % 2 else ""
+        out.append(
+            f"<tr{cls}><td class='{key_class}' width='190'>{key}</td>"
+            f"<td class='v'>{value}</td></tr>"
+        )
+    return "".join(out)
+
+
+def build_report_html(
+    ct_path: str | None,
+    measurements: dict | None,
+    structures_cfg: dict | None,
+    has_image: bool,
+) -> str:
+    """Raporun HTML gövdesini kurar."""
+    from src.analysis.measurements import format_report_lines
+
+    case = os.path.basename(ct_path) if ct_path else "Bilinmiyor"
+    stamp = datetime.now().strftime("%d.%m.%Y  %H:%M")
+
+    parts = [
+        STYLE,
+        "<h1>Akciğer BT — Tümör Analiz Raporu</h1>",
+        f"<p class='sub'>Oluşturulma: {stamp}</p>",
+        "<h2>İnceleme</h2>",
+        f"<table>{_rows([('Görüntü dosyası', case), ('Rapor tarihi', stamp)])}</table>",
+    ]
+
+    parts.append("<h2>Tümör Ölçümleri</h2>")
+    if measurements:
+        parts.append(f"<table>{_rows(format_report_lines(measurements))}</table>")
+    else:
+        parts.append("<p>Bu görüntüde tümör tespit edilmedi.</p>")
+
+    if structures_cfg:
+        rows = "".join(
+            f"<tr{' class=alt' if i % 2 else ''}><td width='190'>{name}</td>"
+            f"<td>%{int(props.get('opacity', 1) * 100)}</td></tr>"
+            for i, (name, props) in enumerate(structures_cfg.items())
+        )
+        parts.append("<h2>Sahnedeki Yapılar</h2>")
+        parts.append(
+            f"<table><tr><th width='190'>Yapı</th><th>Saydamlık</th></tr>{rows}</table>"
+        )
+
+    if has_image:
+        parts.append("<h2>3B Görünüm</h2>")
+        # <p> ŞART: img inline akarsa bir sonraki başlığın üstüne biniyor.
+        # Genişlik A4 yazı alanına (yaklaşık 500 pt) sığacak şekilde sabit.
+        parts.append("<p><img src='scene' width='500'></p>")
+
+    parts.append(
+        "<p class='note'>Bu rapor otomatik segmentasyon ve derin öğrenme tabanlı "
+        "tümör tahmini ile üretilmiştir. Tanısal karar için hekim değerlendirmesi "
+        "gerekir.</p>"
+    )
+    return "".join(parts)
+
+
+def save_pdf(
+    output_path: str,
+    ct_path: str | None,
+    measurements: dict | None,
+    structures_cfg: dict | None,
+    scene_image: QImage | None = None,
+) -> str:
+    """Raporu PDF olarak yazar ve dosya yolunu döndürür."""
+    document = QTextDocument()
+
+    has_image = scene_image is not None and not scene_image.isNull()
+    if has_image:
+        # HTML içindeki <img src='scene'> bu kaynağa çözümlenir.
+        document.addResource(QTextDocument.ImageResource, QUrl("scene"), scene_image)
+
+    document.setHtml(build_report_html(ct_path, measurements, structures_cfg, has_image))
+
+    writer = QPdfWriter(output_path)
+    writer.setPageSize(QPageSize(QPageSize.A4))
+    writer.setPageMargins(QMarginsF(15, 15, 15, 15))
+    writer.setResolution(150)
+
+    # Metin genişliğini sayfaya oturt, aksi halde sağdan taşar.
+    page = writer.pageLayout().paintRectPixels(writer.resolution())
+    document.setPageSize(QSizeF(page.width(), page.height()))
+
+    document.print_(writer)
+    return output_path
