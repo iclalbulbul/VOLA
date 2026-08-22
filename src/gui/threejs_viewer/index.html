@@ -215,6 +215,20 @@ function loadScene(url) {
 // Python arayüzü sahneyi yeniden ürettiğinde bunu çağırır.
 window.loadScene = loadScene;
 
+/**
+ * Sahnenin o anki görünümünü PNG data URL olarak döndürür.
+ *
+ * QWebEngineView.grab() WebGL içeriğinde boş/siyah dönebiliyor, bu yüzden
+ * doğrudan canvas'tan alıyoruz. renderer.render() hemen öncesinde çağrılmalı:
+ * preserveDrawingBuffer varsayılan olarak kapalı olduğundan, çizim tamponu
+ * aynı kare içinde okunmazsa temizlenmiş oluyor ve boş görüntü çıkıyor.
+ */
+window.captureScene = function () {
+  if (!currentModel) { return null; }
+  renderer.render(scene, camera);
+  return renderer.domElement.toDataURL('image/png');
+};
+
 /* ------------------------------------------------- yapı (structure) kontrolü */
 // "Yapılar" sekmesindeki görünürlük / saydamlık / renk ayarları buradan uygulanır.
 // glTF düğüm adları Python'daki structures_cfg anahtarlarıyla aynıdır

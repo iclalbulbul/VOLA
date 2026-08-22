@@ -49,7 +49,7 @@ def build_report_html(
     ct_path: str | None,
     measurements: dict | None,
     structures_cfg: dict | None,
-    has_image: bool,
+    image_count: int = 0,
 ) -> str:
     """Raporun HTML gövdesini kurar."""
     from src.analysis.measurements import format_report_lines
@@ -82,11 +82,16 @@ def build_report_html(
             f"<table><tr><th width='190'>Yapı</th><th>Saydamlık</th></tr>{rows}</table>"
         )
 
-    if has_image:
+    if image_count:
         parts.append("<h2>3B Görünüm</h2>")
-        # <p> ŞART: img inline akarsa bir sonraki başlığın üstüne biniyor.
-        # Genişlik A4 yazı alanına (yaklaşık 500 pt) sığacak şekilde sabit.
-        parts.append("<p><img src='scene' width='500'></p>")
+        for index in range(image_count):
+            # <p> ŞART: img inline akarsa bir sonraki başlığın üstüne biniyor.
+            # Genişlik A4 yazı alanına (yaklaşık 500 pt) sığacak şekilde sabit.
+            parts.append(f"<p><img src='scene{index}' width='500'></p>")
+            if image_count > 1:
+                parts.append(
+                    f"<p class='sub'>Görünüm {index + 1} / {image_count}</p>"
+                )
 
     parts.append(
         "<p class='note'>Bu rapor otomatik segmentasyon ve derin öğrenme tabanlı "
@@ -101,17 +106,28 @@ def save_pdf(
     ct_path: str | None,
     measurements: dict | None,
     structures_cfg: dict | None,
-    scene_image: QImage | None = None,
+    scene_images: list | QImage | None = None,
 ) -> str:
-    """Raporu PDF olarak yazar ve dosya yolunu döndürür."""
+    """Raporu PDF olarak yazar ve dosya yolunu döndürür.
+
+    scene_images: kullanıcının yakaladığı 3B görünümler. Tek bir QImage de
+    kabul edilir.
+    """
     document = QTextDocument()
 
-    has_image = scene_image is not None and not scene_image.isNull()
-    if has_image:
-        # HTML içindeki <img src='scene'> bu kaynağa çözümlenir.
-        document.addResource(QTextDocument.ImageResource, QUrl("scene"), scene_image)
+    if scene_images is None:
+        images = []
+    elif isinstance(scene_images, QImage):
+        images = [scene_images]
+    else:
+        images = list(scene_images)
+    images = [im for im in images if im is not None and not im.isNull()]
 
-    document.setHtml(build_report_html(ct_path, measurements, structures_cfg, has_image))
+    for index, image in enumerate(images):
+        # HTML içindeki <img src='sceneN'> bu kaynaklara çözümlenir.
+        document.addResource(QTextDocument.ImageResource, QUrl(f"scene{index}"), image)
+
+    document.setHtml(build_report_html(ct_path, measurements, structures_cfg, len(images)))
 
     writer = QPdfWriter(output_path)
     writer.setPageSize(QPageSize(QPageSize.A4))
