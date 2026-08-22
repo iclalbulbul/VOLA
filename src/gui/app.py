@@ -58,7 +58,7 @@ from PyQt5.QtWidgets import (
     QSlider, QLabel, QPushButton, QColorDialog, QFileDialog, QTabWidget,
     QGroupBox, QMessageBox, QScrollArea, QCheckBox, QFrame, QSplitter,
     QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QButtonGroup,
-    QDockWidget, QToolButton, QMenu
+    QDockWidget, QToolButton, QMenu, QComboBox
 )
 from PyQt5.QtCore import Qt, QSize, QSettings
 
@@ -840,6 +840,41 @@ class LungViewerApp(QMainWindow):
         measurement_layout.addWidget(self.measurement_label)
         layout.addWidget(self.measurement_box)
 
+        # --- Kesit düzlemi ---------------------------------------------------
+        clip_box = QGroupBox("🔪  Kesit Düzlemi")
+        clip_layout = QVBoxLayout(clip_box)
+        clip_layout.setContentsMargins(12, 8, 12, 10)
+        clip_layout.setSpacing(6)
+
+        axis_row = QHBoxLayout()
+        axis_row.setSpacing(6)
+        axis_row.addWidget(QLabel("Eksen"))
+        self.clip_axis = QComboBox()
+        # (görünen ad, JS'e gidecek eksen)
+        for label, value in [
+            ("Kapalı", "none"), ("Sagittal (X)", "x"),
+            ("Axial (Y)", "y"), ("Coronal (Z)", "z"),
+        ]:
+            self.clip_axis.addItem(label, value)
+        self.clip_axis.currentIndexChanged.connect(self._apply_clip_plane)
+        axis_row.addWidget(self.clip_axis, stretch=1)
+
+        self.clip_flip = QCheckBox("Ters")
+        self.clip_flip.setToolTip("Kesilen tarafı değiştirir")
+        self.clip_flip.stateChanged.connect(self._apply_clip_plane)
+        axis_row.addWidget(self.clip_flip)
+        clip_layout.addLayout(axis_row)
+
+        self.clip_slider = QSlider(Qt.Horizontal)
+        self.clip_slider.setMinimum(0)
+        self.clip_slider.setMaximum(100)
+        self.clip_slider.setValue(50)
+        self.clip_slider.valueChanged.connect(self._apply_clip_plane)
+        clip_layout.addWidget(self.clip_slider)
+
+        layout.addWidget(clip_box)
+        self._apply_clip_plane()   # kapalı başlar; slider/ters devre dışı kalsın
+
         self.structure_search = QLineEdit()
         self.structure_search.setPlaceholderText("Yapi ara...")
         self.structure_search.textChanged.connect(self._filter_structure_table)
@@ -1516,6 +1551,17 @@ class LungViewerApp(QMainWindow):
                 self._set_structure_button_color(self.structure_color_buttons[name], rgb)
             self._run_in_viewer("setStructureColor(%r, %s, %s, %s)" % ((name,) + rgb))
 
+    def _apply_clip_plane(self):
+        """Kesit düzlemi ayarlarını görüntüleyiciye gönderir."""
+        axis = self.clip_axis.currentData()
+        self.clip_slider.setEnabled(axis != "none")
+        self.clip_flip.setEnabled(axis != "none")
+        self._run_in_viewer(
+            "setClipPlane(%r, %s, %s)"
+            % (axis, self.clip_slider.value() / 100,
+               "true" if self.clip_flip.isChecked() else "false")
+        )
+
     def _run_in_viewer(self, call: str):
         """Three.js görüntüleyicisinde bir yapı kontrolü çalıştırır.
 
@@ -1548,6 +1594,9 @@ class LungViewerApp(QMainWindow):
             color = props.get("color")
             if color:
                 self._run_in_viewer("setStructureColor(%r, %s, %s, %s)" % ((name,) + tuple(color[:3])))
+
+        if hasattr(self, "clip_axis"):
+            self._apply_clip_plane()
 
     def on_export_glb(self):
         if not hasattr(self, "_last_scene_structures_cfg"):
