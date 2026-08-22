@@ -206,6 +206,7 @@ function loadScene(url) {
       scene.add(currentModel);
       frameCameraOn(currentModel);
       applyStructureState();  // Yapılar sekmesindeki ayarları geri uygula
+      window.setClipPlane(clipAxis, clipT, clipFlip);  // kesit ayarını koru
 
       let meshCount = 0;
       currentModel.traverse(function (o) { if (o.isMesh) { meshCount++; } });
@@ -328,6 +329,59 @@ function applyColor(name, r, g, b) {
     m.needsUpdate = true;
   });
 }
+
+/* -------------------------------------------------------- kesit düzlemi */
+// Modeli sanal bir düzlemle kesip içine bakma. Saydamlığın gösteremediği
+// derin yapılar için işe yarar.
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+let clipAxis = 'none';
+let clipT = 0.5;
+let clipFlip = false;
+
+function applyClipping() {
+  const active = clipAxis !== 'none' && currentModel !== null;
+  renderer.localClippingEnabled = active;
+
+  if (!currentModel) { return; }
+
+  const planes = active ? [clipPlane] : [];
+  currentModel.traverse(function (obj) {
+    if (!obj.isMesh) { return; }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      if (!mats[i]) { continue; }
+      mats[i].clippingPlanes = planes;
+      // Kesildiğinde arka yüzler görünmezse yapı "boş kabuk" gibi durur.
+      mats[i].side = active ? THREE.DoubleSide : THREE.FrontSide;
+      mats[i].needsUpdate = true;
+    }
+  });
+}
+
+/**
+ * axis: 'none' | 'x' | 'y' | 'z'
+ * t:    0..1 arası düzlemin model içindeki konumu
+ * flip: true ise kesilen taraf ters çevrilir
+ */
+window.setClipPlane = function (axis, t, flip) {
+  clipAxis = axis;
+  clipT = t;
+  clipFlip = flip;
+
+  if (axis !== 'none' && currentModel) {
+    const box = new THREE.Box3().setFromObject(currentModel);
+    const normal = new THREE.Vector3(
+      axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0
+    );
+    if (flip) { normal.negate(); }
+
+    const point = box.min.clone().lerp(box.max, t);
+    clipPlane.setFromNormalAndCoplanarPoint(normal, point);
+  }
+
+  applyClipping();
+};
 
 /** Sahnedeki yapı adlarını döndürür (hata ayıklama / doğrulama için). */
 window.getStructures = function () {
