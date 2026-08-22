@@ -11,30 +11,55 @@ tahmini üretip görselleştiriyor.
 
 import sys
 import os
+import shutil
+
+
+def _get_base_dir():
+    """Resolve application base directory for source and PyInstaller runs."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+BASE_DIR = _get_base_dir()
+# Three.js tabanlı 3B görüntüleyici. (Unity WebGL yaklaşımı terk edildi:
+# QtWebEngine 5.15 = Chromium 83 ve Unity 6'nın ürettiği WebAssembly/JS
+# bu motorda çalışmıyor.)
+VIEWER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "threejs_viewer")
+VIEWER_INDEX = os.path.join(VIEWER_DIR, "index.html")
+
+# .glb sahnesinin üretildiği klasör; görüntüleyici sunucusu bunu /model/ altında yayınlar.
+SCENE_EXPORT_DIR = os.path.join(BASE_DIR, "outputs", "unity_export")
+SCENE_GLB_NAME = "lung_scene.glb"
+
 import yaml
 import torch
 import numpy as np
+import threading
+import http.server
+import socketserver
+import urllib.request
+import urllib.error
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
-from src.inference.predict_and_visualize import predict_from_filepath, postprocess_tumor_mask, predict_with_probability
+from src.inference.predict_and_visualize import predict_with_probability
 from src.visualization.combine_full_scene import build_combined_scene
-from src.visualization.lung_context import get_lung_context_mask
-from src.visualization.mesh_export import label_to_mesh
-from PyQt5.QtCore import QThread, pyqtSignal, QEvent, QPointF
+from src.visualization.mesh_export import export_scene_as_gltf
+from PyQt5.QtCore import QThread, pyqtSignal, QEvent, QPointF, QUrl
 from PyQt5.QtWidgets import QProgressDialog
 from PyQt5.QtCore import QTimer
 from PyQt5.QtGui import QPainter, QColor, QPen
 from PyQt5.QtWidgets import QDialog
 from PyQt5.QtWidgets import QSizePolicy
-import pyvista as pv
-from pyvistaqt import QtInteractor
+from PyQt5.QtWebEngineWidgets import QWebEngineView, QWebEngineSettings
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QSlider, QLabel, QPushButton, QColorDialog, QFileDialog, QTabWidget,
     QGroupBox, QMessageBox, QScrollArea, QCheckBox, QFrame, QSplitter,
-    QStackedWidget
+    QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QButtonGroup,
+    QDockWidget, QToolButton, QMenu
 )
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QSize, QSettings
 
 class Worker(QThread):
     """Ağır işlemleri (model tahmini, TotalSegmentator vb.) arayüzü
@@ -507,12 +532,15 @@ class LungViewerApp(QMainWindow):
         self.model = None
 
         self.tumor_color = (1.0, 0.0, 0.0)
-        self.actors = {}
-        self.structure_actors = {}
         self.slice_tool_mode = "browse"
 
         # 2B kesit döndürme/zoom durumları
-        self.slice_rotation = {"axial": 0, "coronal": 0, "sagittal": 0}
+        # Coronal görünüm, ham NIfTI eksen sırasından dolayı doğal olarak
+        # 180° ters geliyor -- bunu her seferinde manuel düzeltmek yerine
+        # SABİT bir temel düzeltme olarak burada tanımlıyoruz. Kullanıcının
+        # döndürme tuşu bu sabit değerin ÜZERİNE eklenir, sıfırlanmaz.
+        self.slice_base_rotation = {"axial": 0, "coronal": 180, "sagittal": 0}
+        self.slice_rotation = dict(self.slice_base_rotation)
         self.slice_zoom = {"axial": 1.0, "coronal": 1.0, "sagittal": 1.0}
 
         self.setWindowTitle("Akciğer BT — Otonom Tümör Tespiti ve 3B Görselleştirme")
@@ -520,168 +548,201 @@ class LungViewerApp(QMainWindow):
 
         self._build_ui()
 
+    # Varsayılan panel yerleşimi değiştikçe artır (kayıtlı düzeni geçersiz kılar).
+    LAYOUT_VERSION = 5
+
+    # Panel tanımları: anahtar -> (başlık, oluşturucu, varsayılan alan)
+    # Anahtarlar eski sayfa anahtarlarıyla AYNI bırakıldı; kodun başka
+    # yerlerindeki _switch_page("structures") gibi çağrılar çalışmaya devam etsin.
+    DOCK_SPECS = [
+        ("file", "📁  İşlemler", "_build_file_page", Qt.LeftDockWidgetArea),
+        ("structures", "🎨  Yapılar", "_build_structures_page", Qt.RightDockWidgetArea),
+        ("slices2d", "🩻  2B Kesitler", "_build_slice_page", Qt.BottomDockWidgetArea),
+        ("help", "❔  Yardım", "_build_help_page", Qt.LeftDockWidgetArea),
+    ]
+
     def _build_ui(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(10, 10, 10, 10)
-        root_layout.setSpacing(10)
+        # 3B görünüm MERKEZ widget olarak kalır. Onu da dock yapmayı denedik
+        # ama QWebEngineView bir dock içinde beyaz kalıyor ve yerleşim
+        # bozuluyordu. Diğer paneller zaten merkezin dört bir yanına
+        # sürüklenebildiği için pratik bir kayıp yok.
+        self.setDockOptions(
+            QMainWindow.AnimatedDocks
+            | QMainWindow.AllowNestedDocks
+            | QMainWindow.AllowTabbedDocks
+            | QMainWindow.GroupedDragging
+        )
+        self.setTabPosition(Qt.AllDockWidgetAreas, QTabWidget.North)
+        self.setCentralWidget(self._build_viewer_page())
 
-        self.app_stack = QStackedWidget()
-        root_layout.addWidget(self.app_stack)
+        self.docks = {}
+        for key, title, builder, area in self.DOCK_SPECS:
+            dock = QDockWidget(title, self)
+            dock.setObjectName("dock_" + key)   # saveState/restoreState için şart
+            dock.setWidget(getattr(self, builder)())
+            dock.setAllowedAreas(Qt.AllDockWidgetAreas)
+            dock.setFeatures(
+                QDockWidget.DockWidgetMovable
+                | QDockWidget.DockWidgetFloatable
+                | QDockWidget.DockWidgetClosable
+            )
+            self.addDockWidget(area, dock)
+            self.docks[key] = dock
 
-        main_page = QWidget()
-        main_layout = QVBoxLayout(main_page)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(10)
+        self._build_toolbar()
+        self._apply_default_layout()
+        self._restore_layout()
 
-        ribbon = QFrame()
-        ribbon.setObjectName("topRibbon")
-        ribbon_layout = QHBoxLayout(ribbon)
-        ribbon_layout.setContentsMargins(12, 10, 12, 10)
-        ribbon_layout.setSpacing(10)
+        # Görüntüleyici artık MERKEZ widget; kullanıcı ona "geçmiyor", hep ekranda.
+        # Bu yüzden yüklemeyi burada tetikliyoruz. singleShot(0) şart: doğrudan
+        # __init__ içinden load() çağrılırsa Qt olay döngüsü henüz başlamadığı
+        # için istek sessizce düşüyor ve panel bomboş (beyaz) kalıyor.
+        QTimer.singleShot(0, self._ensure_viewer_loaded)
 
-        title_block = QVBoxLayout()
-        title_label = QLabel("BT / MR Görüntüleyici")
-        title_label.setObjectName("appTitle")
-        subtitle_label = QLabel("Pan, zoom, fit-to-window, wheel slice browsing ve modern çoklu panel görünüm")
-        subtitle_label.setObjectName("appSubtitle")
-        title_block.addWidget(title_label)
-        title_block.addWidget(subtitle_label)
-        ribbon_layout.addLayout(title_block, stretch=1)
+        self._expanded_panel = None
+        self._expanded_index = None
+        self._expand_return_page = None
 
-        self.global_fit_btn = QPushButton("Tümünü Sığdır")
-        self.global_fit_btn.clicked.connect(self._fit_all_slices)
-        ribbon_layout.addWidget(self.global_fit_btn)
+    def _settings(self):
+        return QSettings("LungViewer", "LungViewer")
 
-        self.reset_layout_btn = QPushButton("Varsayılan Görünüm")
-        self.reset_layout_btn.clicked.connect(self._reset_modern_view)
-        ribbon_layout.addWidget(self.reset_layout_btn)
+    def _restore_layout(self):
+        """Kullanıcının önceki oturumda düzenlediği panel yerleşimini geri yükler.
 
-        self.expand_slices_btn = QPushButton("Kesitleri Büyüt")
-        self.expand_slices_btn.clicked.connect(self._show_slice_screen)
-        ribbon_layout.addWidget(self.expand_slices_btn)
+        LAYOUT_VERSION, varsayılan yerleşim her değiştiğinde artırılmalı; aksi
+        halde kullanıcının kayıtlı eski düzeni yeni varsayılanı ezer ve
+        değişiklikler hiç görünmez.
+        """
+        settings = self._settings()
+        if settings.value("layoutVersion", 0, type=int) != self.LAYOUT_VERSION:
+            return
 
-        self.help_screen_btn = QPushButton("Yardım")
-        self.help_screen_btn.clicked.connect(self._show_help_screen)
-        ribbon_layout.addWidget(self.help_screen_btn)
+        geometry = settings.value("windowGeometry")
+        state = settings.value("windowState")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        if state is not None:
+            self.restoreState(state)
 
-        main_layout.addWidget(ribbon)
+    def closeEvent(self, event):
+        settings = self._settings()
+        settings.setValue("layoutVersion", self.LAYOUT_VERSION)
+        settings.setValue("windowGeometry", self.saveGeometry())
+        settings.setValue("windowState", self.saveState())
+        super().closeEvent(event)
 
-        self.tools_tabs = QTabWidget()
-        self.tools_tabs.setObjectName("toolsTabs")
-        self._build_tool_tabs()
-        main_layout.addWidget(self.tools_tabs)
+    def _build_toolbar(self):
+        bar = self.addToolBar("Ana")
+        bar.setObjectName("mainToolBar")
+        bar.setMovable(False)
+        bar.setIconSize(QSize(18, 18))
 
-        content_layout = QHBoxLayout()
-        content_layout.setSpacing(10)
+        title = QLabel("  LungViewer  ")
+        title.setObjectName("appTitle")
+        bar.addWidget(title)
+        bar.addSeparator()
 
-        # ================= SOL KONTROL PANELİ =================
-        control_panel = QWidget()
-        control_panel.setFixedWidth(300)
-        control_layout = QVBoxLayout(control_panel)
+        # "Paneller" menüsü: kapatılan bir paneli geri getirmenin yolu.
+        panels_btn = QToolButton()
+        panels_btn.setText("Paneller ▾")
+        panels_btn.setPopupMode(QToolButton.InstantPopup)
+        panels_menu = QMenu(panels_btn)
+        for key, dock in self.docks.items():
+            # toggleViewAction, paneli aç/kapatan hazır bir QAction verir.
+            action = dock.toggleViewAction()
+            action.setText(dock.windowTitle())
+            panels_menu.addAction(action)
+        panels_btn.setMenu(panels_menu)
+        bar.addWidget(panels_btn)
 
-        file_group = QGroupBox("BT Görüntüsü")
+        bar.addSeparator()
+        bar.addAction("Tümünü Sığdır", self._fit_all_slices)
+        bar.addAction("Varsayılan Görünüm", self._reset_modern_view)
+        bar.addAction("Yardım", self._show_help_screen)
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+
+        self.status_hint = QLabel("Panelleri başlıklarından sürükleyerek yeniden düzenleyebilirsiniz.  ")
+        self.status_hint.setObjectName("navSubtitle")
+        bar.addWidget(self.status_hint)
+
+    def _apply_default_layout(self):
+        """Varsayılan panel yerleşimi: sol İşlemler, sağ Yapılar+3B sekmeli,
+        alt 2B Kesitler, Yardım gizli."""
+        for key, dock in self.docks.items():
+            dock.setFloating(False)
+            dock.show()
+
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.docks["file"])
+        self.addDockWidget(Qt.RightDockWidgetArea, self.docks["structures"])
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.docks["slices2d"])
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.docks["help"])
+
+        self.docks["help"].hide()
+
+        # resizeDocks, panelin minimumSizeHint'ini aşamaz. 2B kesit paneli üç
+        # görüntü içerdiği için doğal olarak çok yüksek geliyor ve merkezdeki
+        # 3B sahneyi eziyordu; alt sınırını burada düşürüyoruz.
+        slice_widget = self.docks["slices2d"].widget()
+        if slice_widget is not None:
+            slice_widget.setMinimumHeight(200)
+        for panel in getattr(self, "slice_panels", {}).values():
+            panel.setMinimumHeight(150)
+
+        self.resizeDocks(
+            [self.docks["file"], self.docks["structures"]], [300, 360], Qt.Horizontal
+        )
+        self.resizeDocks([self.docks["slices2d"]], [260], Qt.Vertical)
+
+    def _build_file_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(12)
+
+        file_group = QGroupBox("BT / MR Dosya Islemleri")
         file_layout = QVBoxLayout(file_group)
-        self.load_btn = QPushButton("📁 BT Dosyası Seç (.nii.gz)")
-        self.load_btn.clicked.connect(self.on_load_ct)
-        self.status_label = QLabel("Henüz bir görüntü yüklenmedi.")
-        self.status_label.setWordWrap(True)
-        file_layout.addWidget(self.load_btn)
-        file_layout.addWidget(self.status_label)
+        file_layout.setSpacing(10)
+
+        self.load_advanced_btn = QPushButton("🫁 Detaylı Sahne Oluştur")
+        self.load_advanced_btn.clicked.connect(self.on_load_advanced_scene)
+        file_layout.addWidget(self.load_advanced_btn)
 
         self.load_slices_btn = QPushButton("🩻 2B Kesit Analizi")
         self.load_slices_btn.clicked.connect(self.on_load_slices)
         file_layout.addWidget(self.load_slices_btn)
 
-        self.load_raw_btn = QPushButton("🖼️ Ham Görüntüyü Görüntüle (analiz yapmadan)")
-        self.load_raw_btn.clicked.connect(self.on_load_raw_volume)
-        file_layout.addWidget(self.load_raw_btn)
+        self.status_label = QLabel("Henuz bir goruntu yuklenmedi.")
+        self.status_label.setWordWrap(True)
+        file_layout.addWidget(self.status_label)
 
-        control_layout.addWidget(file_group)
+        layout.addWidget(file_group)
 
-        lung_group = QGroupBox("Akciğer")
-        lung_layout = QVBoxLayout(lung_group)
-        lung_layout.addWidget(QLabel("Saydamlık"))
-        self.lung_opacity_slider = self._make_slider(0, 100, 25, self.on_lung_opacity_changed)
-        lung_layout.addWidget(self.lung_opacity_slider)
-        control_layout.addWidget(lung_group)
+        # NOT: Buradaki "Akciger / Damarlar / Tumor" saydamlık grupları kaldırıldı.
+        # Aynı işi "Yapılar" paneli yapı bazında ve gerçek segmentasyon
+        # sonuçlarıyla zaten yapıyor; bunlar eski, sabit ve kısmen işlevsiz
+        # (Damarlar grubu hiç bağlı değildi) kontrollerdi.
 
-        vessel_group = QGroupBox("Damarlar (yakında)")
-        vessel_layout = QVBoxLayout(vessel_group)
-        vessel_layout.addWidget(QLabel("Saydamlık"))
-        self.vessel_opacity_slider = self._make_slider(0, 100, 70, lambda v: None)
-        self.vessel_opacity_slider.setEnabled(False)
-        vessel_layout.addWidget(self.vessel_opacity_slider)
-        vessel_layout.addWidget(QLabel("Damar segmentasyon modeli henüz eklenmedi."))
-        control_layout.addWidget(vessel_group)
+        layout.addStretch()
+        return page
 
-        tumor_group = QGroupBox("Tümör")
-        tumor_layout = QVBoxLayout(tumor_group)
-        tumor_layout.addWidget(QLabel("Saydamlık"))
-        self.tumor_opacity_slider = self._make_slider(0, 100, 100, self.on_tumor_opacity_changed)
-        tumor_layout.addWidget(self.tumor_opacity_slider)
-        self.tumor_color_btn = QPushButton("🎨 Tümör Rengini Seç")
-        self.tumor_color_btn.clicked.connect(self.on_pick_tumor_color)
-        tumor_layout.addWidget(self.tumor_color_btn)
-        control_layout.addWidget(tumor_group)
+    def _build_slice_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(10)
 
-        adv_group = QGroupBox("Gelişmiş Sahne (TotalSegmentator)")
-        adv_layout = QVBoxLayout(adv_group)
-        self.load_advanced_btn = QPushButton("🫁 Detaylı Sahne Oluştur")
-        self.load_advanced_btn.clicked.connect(self.on_load_advanced_scene)
-        adv_layout.addWidget(self.load_advanced_btn)
-        control_layout.addWidget(adv_group)
+        layout.addWidget(self._create_slice_toolbar())
 
-        self.structure_controls_area = QScrollArea()
-        self.structure_controls_area.setWidgetResizable(True)
-        self.structure_controls_widget = QWidget()
-        self.structure_controls_layout = QVBoxLayout(self.structure_controls_widget)
-        self.structure_controls_area.setWidget(self.structure_controls_widget)
-        control_layout.addWidget(self.structure_controls_area)
+        self.slice_view_stack = QStackedWidget()
 
-        control_layout.addStretch()
-        content_layout.addWidget(control_panel)
+        normal_page = QWidget()
+        normal_layout = QVBoxLayout(normal_page)
+        normal_layout.setContentsMargins(0, 0, 0, 0)
 
-        # ================= SAĞ TARAF: SEKMELER =================
-        self.tabs = QTabWidget()
-
-        # --- TEK EKRAN: 3B sahne + 2B kesitler, yan yana, sürüklenebilir ---
-        self.dashboard_tab = QWidget()
-        dashboard_layout = QVBoxLayout(self.dashboard_tab)
-
-        self.main_splitter = QSplitter(Qt.Horizontal)
-
-        # --- Sol panel içinde: 3B sahne ---
-        left_panel = QWidget()
-        left_layout = QVBoxLayout(left_panel)
-        left_layout.addWidget(QLabel("3B Görünüm"))
-        self.plotter = QtInteractor(left_panel)
-        self.plotter.set_background("black")
-        self.plotter.enable_anti_aliasing("msaa")
-        left_layout.addWidget(self.plotter.interactor)
-
-        view_btn_layout = QHBoxLayout()
-        for label, cam_args in [
-            ("Ön", (0, 0)), ("Üst", (0, 90)), ("Sol", (90, 0)), ("Sağ", (-90, 0)), ("3B", (45, 30))
-        ]:
-            btn = QPushButton(label)
-            btn.clicked.connect(lambda _, a=cam_args: self._set_camera_view(*a))
-            view_btn_layout.addWidget(btn)
-        reset_btn = QPushButton("↺ Sıfırla")
-        reset_btn.clicked.connect(lambda: self.plotter.reset_camera())
-        view_btn_layout.addWidget(reset_btn)
-        left_layout.addLayout(view_btn_layout)
-
-        self.main_splitter.addWidget(left_panel)
-
-        # --- Sağ panel içinde: 2B kesitler ---
-        right_panel = QWidget()
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setContentsMargins(4, 4, 4, 4)
-        right_layout.setSpacing(4)
-
-        self.slice_splitter = QSplitter(Qt.Vertical)
+        self.slice_splitter = QSplitter(Qt.Horizontal)
         self.slice_splitter.setChildrenCollapsible(False)
 
         self.slice_panels = {
@@ -702,102 +763,205 @@ class LungViewerApp(QMainWindow):
         self.slice_splitter.setStretchFactor(0, 1)
         self.slice_splitter.setStretchFactor(1, 1)
         self.slice_splitter.setStretchFactor(2, 1)
+        self.slice_splitter.setSizes([420, 420, 420])
 
-        right_layout.addWidget(self.slice_splitter, stretch=1)
+        normal_layout.addWidget(self.slice_splitter, stretch=1)
+        self.slice_view_stack.addWidget(normal_page)
 
-        self.main_splitter.addWidget(right_panel)
-        self.main_splitter.setStretchFactor(0, 1)
-        self.main_splitter.setStretchFactor(1, 2)
-        self.main_splitter.setSizes([500, 1100])
+        expanded_page = QWidget()
+        expanded_layout = QVBoxLayout(expanded_page)
+        expanded_layout.setContentsMargins(0, 0, 0, 0)
+        expanded_layout.setSpacing(8)
 
-        self.main_slice_host = QWidget()
-        self.main_slice_host_layout = QVBoxLayout(self.main_slice_host)
-        self.main_slice_host_layout.setContentsMargins(0, 0, 0, 0)
-        self.main_slice_host_layout.addWidget(self.main_splitter)
+        header = QFrame()
+        header.setObjectName("helpHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(12, 10, 12, 10)
+        header_layout.setSpacing(10)
 
-        dashboard_layout.addWidget(self.main_slice_host)
-        self.tabs.addTab(self.dashboard_tab, "Görüntüleme Paneli")
+        back_btn = QPushButton("← Geri")
+        back_btn.clicked.connect(self._restore_expanded_panel)
+        header_layout.addWidget(back_btn)
 
-        # --- VR sekmesi ---
-        self.vr_tab = QWidget()
-        vr_layout = QVBoxLayout(self.vr_tab)
-        vr_layout.addWidget(QLabel(
-            "VR modu henüz entegre edilmedi.\n\n"
-            "Bu sekme, ileride bir VR başlığı ile bağlantı kurulduğunda kullanılacak."
-        ))
-        self.tabs.addTab(self.vr_tab, "VR (Yakında)")
+        self.single_panel_title = QLabel("")
+        self.single_panel_title.setObjectName("helpHeaderTitle")
+        header_layout.addWidget(self.single_panel_title)
+        header_layout.addStretch()
 
-        content_layout.addWidget(self.tabs)
-        main_layout.addLayout(content_layout)
+        expanded_layout.addWidget(header)
 
-        self.slice_page = self._build_slice_page()
-        self.help_page = self._build_help_page()
-        self.single_panel_page = self._build_single_panel_page()
-        self.app_stack.addWidget(main_page)
-        self.app_stack.addWidget(self.slice_page)
-        self.app_stack.addWidget(self.help_page)
-        self.app_stack.addWidget(self.single_panel_page)
-        self.app_stack.setCurrentWidget(main_page)
+        self.single_panel_host = QWidget()
+        self.single_panel_host_layout = QVBoxLayout(self.single_panel_host)
+        self.single_panel_host_layout.setContentsMargins(0, 0, 0, 0)
+        expanded_layout.addWidget(self.single_panel_host, stretch=1)
 
-        self._expanded_panel = None
-        self._expanded_index = None
-        self._expand_return_page = None
+        self.slice_view_stack.addWidget(expanded_page)
+        layout.addWidget(self.slice_view_stack, stretch=1)
+        return page
 
-    def _build_tool_tabs(self):
-        view_tab = QWidget()
-        view_layout = QHBoxLayout(view_tab)
-        view_layout.setContentsMargins(10, 10, 10, 10)
+    def _build_structures_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(10)
 
-        fit_btn = QPushButton("Tüm Panelleri Sığdır")
-        fit_btn.clicked.connect(self._fit_all_slices)
-        view_layout.addWidget(fit_btn)
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(8)
+        self.show_all_structures_btn = QPushButton("Tumunu Goster")
+        self.show_all_structures_btn.clicked.connect(lambda: self._set_all_structures_visibility(True))
+        actions_row.addWidget(self.show_all_structures_btn)
+        self.hide_all_structures_btn = QPushButton("Tumunu Gizle")
+        self.hide_all_structures_btn.clicked.connect(lambda: self._set_all_structures_visibility(False))
+        actions_row.addWidget(self.hide_all_structures_btn)
+        actions_row.addStretch()
+        layout.addLayout(actions_row)
 
-        reset_btn = QPushButton("Varsayılan Görünüm")
-        reset_btn.clicked.connect(self._reset_modern_view)
-        view_layout.addWidget(reset_btn)
+        hint = QLabel("Segmentasyon yapilarini tablo uzerinden yonetin: gorunurluk, saydamlik ve renk.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
 
-        overlay_reset_btn = QPushButton("İşaretleri Temizle")
-        overlay_reset_btn.clicked.connect(self._clear_all_overlays)
-        view_layout.addWidget(overlay_reset_btn)
+        self.structure_search = QLineEdit()
+        self.structure_search.setPlaceholderText("Yapi ara...")
+        self.structure_search.textChanged.connect(self._filter_structure_table)
+        layout.addWidget(self.structure_search)
 
-        view_layout.addStretch()
+        self.structure_table = QTableWidget(0, 4)
+        self.structure_table.setHorizontalHeaderLabels(["Yapi Adi", "Gorunur", "Saydamlik", "Renk"])
+        self.structure_table.setAlternatingRowColors(True)
+        self.structure_table.verticalHeader().setVisible(False)
+        self.structure_table.setSelectionMode(QTableWidget.NoSelection)
+        self.structure_table.setFocusPolicy(Qt.NoFocus)
+        self.structure_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.structure_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.structure_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.structure_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.structure_table.horizontalHeader().setMinimumSectionSize(80)
+        layout.addWidget(self.structure_table, stretch=1)
 
-        measure_tab = QWidget()
-        measure_layout = QHBoxLayout(measure_tab)
-        measure_layout.setContentsMargins(10, 10, 10, 10)
+        self.structure_opacity_labels = {}
+        self.structure_opacity_sliders = {}
+        self.structure_color_buttons = {}
+        self.structure_visibility_checks = {}
+        return page
+
+    def _build_viewer_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(4)
+
+        viewer_toolbar = QHBoxLayout()
+        viewer_toolbar.setContentsMargins(0, 0, 0, 0)
+        viewer_toolbar.setSpacing(4)
+        self.export_glb_btn = QPushButton("GLB Oluştur ve Görüntüle")
+        self.export_glb_btn.setFixedHeight(28)
+        self.export_glb_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.export_glb_btn.clicked.connect(self.on_export_glb)
+        viewer_toolbar.addWidget(self.export_glb_btn)
+        viewer_toolbar.addStretch()
+        layout.addLayout(viewer_toolbar)
+
+        self.viewer_webview = QWebEngineView()
+        self.viewer_webview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.viewer_webview.loadFinished.connect(
+            lambda ok: self._on_viewer_load_finished(ok)
+        )
+        web_settings = self.viewer_webview.settings()
+        for attribute in (
+            QWebEngineSettings.WebGLEnabled,
+            QWebEngineSettings.Accelerated2dCanvasEnabled,
+            QWebEngineSettings.LocalContentCanAccessFileUrls,
+            QWebEngineSettings.LocalContentCanAccessRemoteUrls,
+        ):
+            web_settings.setAttribute(attribute, True)
+        self.viewer_webview.page().profile().clearHttpCache()
+
+        # NOT: Sayfa burada YÜKLENMİYOR. __init__ içinden, yani Qt olay döngüsü
+        # başlamadan önce load() çağrılırsa QtWebEngine isteği sessizce düşürüyor
+        # (loadFinished=False, url boş). Yükleme, kullanıcı sekmeye ilk geçtiğinde
+        # _ensure_viewer_loaded() ile yapılır; bu aynı zamanda uygulama açılışını
+        # hızlandırır çünkü .glb ancak gerekince indirilir.
+        self._viewer_load_started = False
+        # Bu oturumda henüz sahne üretilmedi; diskteki eski .glb gösterilmez.
+        self._scene_ready = False
+
+        layout.addWidget(self.viewer_webview)
+        return page
+
+    def _ensure_viewer_loaded(self):
+        """3B Görünüm sekmesine ilk geçişte sunucuyu başlatıp sayfayı yükler."""
+        if self._viewer_load_started:
+            return
+
+        if not os.path.exists(VIEWER_INDEX):
+            self.viewer_webview.setHtml(
+                f"<h2 style='color:white; background:black; padding:20px;'>"
+                f"3B görüntüleyici bulunamadı:<br>{VIEWER_INDEX}</h2>"
+            )
+            return
+
+        # file:// yerine yerel HTTP sunucusu şart: ES module import'ları
+        # ve .glb fetch'i file:// protokolünde CORS'a takılıyor.
+        self._start_viewer_server(VIEWER_DIR, port=8766)
+        self._viewer_load_started = True
+
+        # Diskte önceki hastadan kalan bir lung_scene.glb olabilir. Onu
+        # otomatik göstermek yanıltıcı olur -- kullanıcı yeni hastanın
+        # sahnesine baktığını sanır. Sahne ancak bu oturumda üretildiyse yüklenir.
+        query = "?model=model/" + SCENE_GLB_NAME if self._scene_ready else "?model="
+        self.viewer_webview.load(QUrl("http://localhost:8766/index.html" + query))
+
+    def _on_viewer_load_finished(self, ok):
+        print(f"3B görüntüleyici yükleme sonucu: {ok}")
+        if ok:
+            # Yalnızca bu oturumda üretilmiş bir sahne varsa gönder; yoksa
+            # sayfa "Henüz bir sahne oluşturulmadı" mesajında kalsın.
+            if self._scene_ready:
+                self._send_glb_to_viewer()
+            self._apply_structure_states_to_viewer()
+        elif getattr(self, "_viewer_load_retries", 0) < 3:
+            # Sınırlı yeniden deneme; ilk istek zamanlama yüzünden düşebiliyor.
+            self._viewer_load_retries = getattr(self, "_viewer_load_retries", 0) + 1
+            self._viewer_load_started = False
+            QTimer.singleShot(400, self._ensure_viewer_loaded)
+
+    def _create_slice_toolbar(self):
+        tool_bar = QFrame()
+        tool_layout = QHBoxLayout(tool_bar)
+        tool_layout.setContentsMargins(10, 10, 10, 10)
+        tool_layout.setSpacing(8)
 
         browse_btn = QPushButton("Gezinme")
         browse_btn.clicked.connect(lambda: self._set_slice_tool_mode("browse"))
-        measure_layout.addWidget(browse_btn)
+        tool_layout.addWidget(browse_btn)
 
         measure_btn = QPushButton("Cetvel")
         measure_btn.clicked.connect(lambda: self._set_slice_tool_mode("measure"))
-        measure_layout.addWidget(measure_btn)
+        tool_layout.addWidget(measure_btn)
 
-        mark_btn = QPushButton("İşaretleme")
+        mark_btn = QPushButton("Isaretleme")
         mark_btn.clicked.connect(lambda: self._set_slice_tool_mode("marker"))
-        measure_layout.addWidget(mark_btn)
+        tool_layout.addWidget(mark_btn)
 
-        clear_btn = QPushButton("Cetvel / İşaretleri Sil")
+        fit_btn = QPushButton("Sigdir")
+        fit_btn.clicked.connect(self._fit_all_slices)
+        tool_layout.addWidget(fit_btn)
+
+        reset_btn = QPushButton("Sifirla")
+        reset_btn.clicked.connect(self._reset_modern_view)
+        tool_layout.addWidget(reset_btn)
+
+        clear_btn = QPushButton("Temizle")
         clear_btn.clicked.connect(self._clear_all_overlays)
-        measure_layout.addWidget(clear_btn)
+        tool_layout.addWidget(clear_btn)
 
-        measure_layout.addStretch()
-
-        image_tab = QWidget()
-        image_layout = QHBoxLayout(image_tab)
-        image_layout.setContentsMargins(10, 10, 10, 10)
-        image_layout.addWidget(QLabel("Kontrast ve parlaklık ayarları her panelin altında ayrı durur. Değiştirdiğinde anında yeniden çizilir."))
-        image_layout.addStretch()
-
-        self.tools_tabs.addTab(view_tab, "Görünüm")
-        self.tools_tabs.addTab(measure_tab, "Ölçüm / İşaret")
-        self.tools_tabs.addTab(image_tab, "Görüntü Ayarları")
+        tool_layout.addStretch()
+        return tool_bar
 
     def _build_help_page(self):
         help_page = QWidget()
         help_layout = QVBoxLayout(help_page)
-        help_layout.setContentsMargins(10, 10, 10, 10)
+        help_layout.setContentsMargins(8, 8, 8, 8)
         help_layout.setSpacing(10)
 
         top_bar = QFrame()
@@ -805,10 +969,6 @@ class LungViewerApp(QMainWindow):
         top_bar_layout = QHBoxLayout(top_bar)
         top_bar_layout.setContentsMargins(14, 14, 14, 14)
         top_bar_layout.setSpacing(12)
-
-        back_btn = QPushButton("← Geri")
-        back_btn.clicked.connect(self._show_main_screen)
-        top_bar_layout.addWidget(back_btn)
 
         header_icon = QLabel("❔")
         header_icon.setObjectName("helpHeaderIcon")
@@ -879,117 +1039,58 @@ class LungViewerApp(QMainWindow):
         help_layout.addWidget(help_scroll, stretch=1)
         return help_page
 
-    def _build_single_panel_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+    def _switch_page(self, page_key: str):
+        """İlgili paneli görünür yapıp öne getirir.
 
-        header = QFrame()
-        header.setObjectName("helpHeader")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(14, 14, 14, 14)
-        header_layout.setSpacing(12)
+        Dock mimarisine geçilirken adı korundu: kodun başka yerlerindeki
+        _switch_page("structures") gibi çağrılar aynen çalışmaya devam ediyor.
+        Artık sayfa değiştirmiyor, paneli odağa alıyor.
+        """
+        if page_key == "viewer3d":
+            self._ensure_viewer_loaded()
+            return
 
-        back_btn = QPushButton("← Geri")
-        back_btn.clicked.connect(self._restore_expanded_panel)
-        header_layout.addWidget(back_btn)
-
-        self.single_panel_title = QLabel("")
-        self.single_panel_title.setObjectName("helpHeaderTitle")
-        header_layout.addWidget(self.single_panel_title)
-        header_layout.addStretch()
-
-        layout.addWidget(header)
-
-        self.single_panel_host = QWidget()
-        self.single_panel_host_layout = QVBoxLayout(self.single_panel_host)
-        self.single_panel_host_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.single_panel_host, stretch=1)
-        return page
-
-    def _build_slice_page(self):
-        slice_page = QWidget()
-        slice_layout = QVBoxLayout(slice_page)
-        slice_layout.setContentsMargins(10, 10, 10, 10)
-        slice_layout.setSpacing(10)
-
-        header = QFrame()
-        header.setObjectName("helpHeader")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(14, 14, 14, 14)
-        header_layout.setSpacing(12)
-
-        back_btn = QPushButton("← Geri")
-        back_btn.clicked.connect(self._show_main_screen)
-        header_layout.addWidget(back_btn)
-
-        title = QLabel("Büyütülmüş Kesit Ekranı")
-        title.setObjectName("helpHeaderTitle")
-        header_layout.addWidget(title)
-        header_layout.addStretch()
-
-        slice_layout.addWidget(header)
-
-        tool_bar = QFrame()
-        tool_layout = QHBoxLayout(tool_bar)
-        tool_layout.setContentsMargins(10, 10, 10, 10)
-
-        browse_btn = QPushButton("Gezinme")
-        browse_btn.clicked.connect(lambda: self._set_slice_tool_mode("browse"))
-        tool_layout.addWidget(browse_btn)
-
-        measure_btn = QPushButton("Cetvel")
-        measure_btn.clicked.connect(lambda: self._set_slice_tool_mode("measure"))
-        tool_layout.addWidget(measure_btn)
-
-        mark_btn = QPushButton("İşaretleme")
-        mark_btn.clicked.connect(lambda: self._set_slice_tool_mode("marker"))
-        tool_layout.addWidget(mark_btn)
-
-        fit_btn = QPushButton("Sığdır")
-        fit_btn.clicked.connect(self._fit_all_slices)
-        tool_layout.addWidget(fit_btn)
-
-        reset_btn = QPushButton("Sıfırla")
-        reset_btn.clicked.connect(self._reset_modern_view)
-        tool_layout.addWidget(reset_btn)
-
-        clear_btn = QPushButton("Temizle")
-        clear_btn.clicked.connect(self._clear_all_overlays)
-        tool_layout.addWidget(clear_btn)
-
-        tool_layout.addStretch()
-        slice_layout.addWidget(tool_bar)
-
-        self.slice_full_host = QWidget()
-        self.slice_full_host_layout = QVBoxLayout(self.slice_full_host)
-        self.slice_full_host_layout.setContentsMargins(0, 0, 0, 0)
-        slice_layout.addWidget(self.slice_full_host, stretch=1)
-        return slice_page
+        dock = self.docks.get(page_key)
+        if dock is None:
+            return
+        dock.show()
+        dock.raise_()
 
     def _show_help_screen(self):
-        self.app_stack.setCurrentWidget(self.help_page)
-
-    def _show_main_screen(self):
-        if self.main_splitter.parentWidget() is self.slice_full_host:
-            self.slice_full_host_layout.removeWidget(self.main_splitter)
-            self.main_slice_host_layout.addWidget(self.main_splitter)
-        self.app_stack.setCurrentIndex(0)
+        self._switch_page("help")
 
     def _show_slice_screen(self):
-        if self.main_splitter.parentWidget() is self.main_slice_host:
-            self.main_slice_host_layout.removeWidget(self.main_splitter)
-            self.slice_full_host_layout.addWidget(self.main_splitter)
-        self.app_stack.setCurrentWidget(self.slice_page)
+        self._switch_page("slices2d")
+
+    def _filter_structure_table(self, text):
+        query = text.strip().lower()
+        for row in range(self.structure_table.rowCount()):
+            name_item = self.structure_table.item(row, 0)
+            name = name_item.text().lower() if name_item is not None else ""
+            self.structure_table.setRowHidden(row, query not in name)
+
+    def _set_all_structures_visibility(self, visible: bool):
+        for checkbox in self.structure_visibility_checks.values():
+            checkbox.setChecked(visible)
+
+    def _set_structure_button_color(self, button, rgb_color):
+        r = int(max(0.0, min(1.0, rgb_color[0])) * 255)
+        g = int(max(0.0, min(1.0, rgb_color[1])) * 255)
+        b = int(max(0.0, min(1.0, rgb_color[2])) * 255)
+        button.setStyleSheet(
+            f"QPushButton {{ background-color: rgb({r}, {g}, {b}); color: #10131a; font-weight: 700; }}"
+        )
 
     def _fit_all_slices(self):
         for panel in getattr(self, "slice_panels", {}).values():
             panel.fit_to_window()
 
     def _reset_modern_view(self):
+        """Panelleri varsayılan yerleşimine döndürür."""
         self.setStyleSheet(DARK_STYLESHEET)
-        self.main_splitter.setSizes([500, 1100])
+        self._apply_default_layout()
+        if hasattr(self, "slice_splitter"):
+            self.slice_splitter.setSizes([420, 420, 420])
         self._fit_all_slices()
 
     def _set_slice_tool_mode(self, mode):
@@ -1020,90 +1121,11 @@ class LungViewerApp(QMainWindow):
             self.progress.close()
             self.progress = None
 
-    def on_load_ct(self):
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "BT Görüntüsü Seç", "", "NIfTI Dosyaları (*.nii.gz *.nii)"
-        )
-        if not filepath:
-            return
-
-        self._start_busy(f"Tahmin yapılıyor: {os.path.basename(filepath)} ...")
-
-        self.worker = Worker(self._compute_inference, filepath)
-        self.worker.finished.connect(self._on_inference_done)
-        self.worker.error.connect(self._on_inference_error)
-        self.worker.start()
-
-    def _compute_inference(self, filepath: str):
-        """Ağır kısım -- arka planda thread'de çalışır. Qt/plotter'a DOKUNMAZ."""
-        tumor_mask, spacing, image_np, self.model = predict_from_filepath(
-            self.cfg, filepath, self.device, self.model
-        )
-        lung_mask = get_lung_context_mask(
-            image_np, self.cfg["preprocessing"]["hu_window_min"], self.cfg["preprocessing"]["hu_window_max"]
-        )
-        tumor_mask = postprocess_tumor_mask(tumor_mask, lung_mask)
-
-        lung_mesh = label_to_mesh(lung_mask.astype('uint8'), 1, spacing)
-        tumor_mesh = label_to_mesh(tumor_mask, 1, spacing)
-
-        return {
-            "filepath": filepath,
-            "tumor_voxels": int((tumor_mask == 1).sum()),
-            "lung_mesh": lung_mesh,
-            "tumor_mesh": tumor_mesh,
-        }
-
-    def _on_inference_done(self, result: dict):
-        """Hafif kısım -- ana thread'de çalışır, plotter'a burada dokunuyoruz."""
-        self._stop_busy()
-
-        self.status_label.setText(
-            f"Yüklendi: {os.path.basename(result['filepath'])}\n"
-            f"Tahmini tümör voxel sayısı: {result['tumor_voxels']}"
-        )
-
-        self.plotter.clear()
-        self.actors = {}
-
-        if result["lung_mesh"] is not None:
-            self.actors["lung"] = self.plotter.add_mesh(
-                result["lung_mesh"], color=(0.8, 0.8, 0.8), opacity=self.lung_opacity_slider.value() / 100
-            )
-
-        if result["tumor_mesh"] is not None:
-            self.actors["tumor"] = self.plotter.add_mesh(
-                result["tumor_mesh"], color=self.tumor_color, opacity=self.tumor_opacity_slider.value() / 100
-            )
-        else:
-            QMessageBox.information(self, "Bilgi", "Bu görüntüde tümör tahmin edilmedi.")
-
-        self.plotter.reset_camera()
-
-    def _on_inference_error(self, message: str):
-        self._stop_busy()
-        QMessageBox.critical(self, "Hata", f"Tahmin sırasında hata oluştu:\n{message}")
-        self.status_label.setText("Hata oluştu, tekrar deneyin.")
-
-    def on_lung_opacity_changed(self, value):
-        if "lung" in self.actors:
-            self.actors["lung"].GetProperty().SetOpacity(value / 100)
-            self.plotter.render()
-
-    def on_tumor_opacity_changed(self, value):
-        if "tumor" in self.actors:
-            self.actors["tumor"].GetProperty().SetOpacity(value / 100)
-            self.plotter.render()
-
-    def on_pick_tumor_color(self):
-        color = QColorDialog.getColor()
-        if color.isValid():
-            self.tumor_color = (color.redF(), color.greenF(), color.blueF())
-            if "tumor" in self.actors:
-                self.actors["tumor"].GetProperty().SetColor(*self.tumor_color)
-            if "tumor" in self.structure_actors:
-                self.structure_actors["tumor"].GetProperty().SetColor(*self.tumor_color)
-            self.plotter.render()
+    # NOT: Eski "BT Dosyasi Sec ve Tahmin Baslat" akisi (on_load_ct,
+    # _compute_inference, _on_inference_done/_error) ve ona bagli sabit
+    # saydamlik/renk kontrolleri kaldirildi. Ayni isi artik
+    # on_load_advanced_scene -> build_combined_scene yapiyor: tumor tahmini
+    # + TotalSegmentator yapilarini TEK sahnede uretiyor.
 
     def on_load_advanced_scene(self):
         filepath, _ = QFileDialog.getOpenFileName(
@@ -1119,115 +1141,297 @@ class LungViewerApp(QMainWindow):
         self.worker.error.connect(self._on_advanced_scene_error)
         self.worker.start()
 
+    @staticmethod
+    def _totalsegmentator_exe() -> str:
+        """TotalSegmentator'un tam yolunu bulur.
+
+        Uygulama `venv\\Scripts\\python.exe -m src.gui.app` ile çalıştırıldığında
+        venv "aktive" edilmediği için venv\\Scripts PATH'e girmez ve düz
+        "TotalSegmentator" çağrısı WinError 2 verir. Bu yüzden önce
+        yorumlayıcının yanındaki klasöre bakıyoruz.
+        """
+        scripts_dir = os.path.dirname(sys.executable)
+        for name in ("TotalSegmentator.exe", "TotalSegmentator"):
+            candidate = os.path.join(scripts_dir, name)
+            if os.path.exists(candidate):
+                return candidate
+
+        found = shutil.which("TotalSegmentator")
+        if found:
+            return found
+
+        raise FileNotFoundError(
+            "TotalSegmentator bulunamadı.\n"
+            f"Aranan klasör: {scripts_dir}\n"
+            "Kurulum için: pip install TotalSegmentator"
+        )
+
     def _compute_advanced_scene(self, filepath: str):
         import subprocess
-        totalseg_dir = "outputs/totalseg_temp"
-        subprocess.run(
-            ["TotalSegmentator", "-i", filepath, "-o", totalseg_dir, "-ta", "total"],
-            check=True
-        )
-        subprocess.run(
-            ["TotalSegmentator", "-i", filepath, "-o", totalseg_dir, "-ta", "lung_vessels"],
-            check=True
-        )
+        totalseg_dir = os.path.join(BASE_DIR, "outputs", "totalseg_temp")
+        mesh_dir = os.path.join(BASE_DIR, "outputs", "meshes_combined")
+        os.makedirs(totalseg_dir, exist_ok=True)
+        os.makedirs(mesh_dir, exist_ok=True)
+
+        totalseg = self._totalsegmentator_exe()
+        for task in ("total", "lung_vessels"):
+            subprocess.run(
+                [totalseg, "-i", filepath, "-o", totalseg_dir, "-ta", task],
+                check=True
+            )
         structures_cfg, self.model = build_combined_scene(
-            self.cfg, filepath, totalseg_dir, "outputs/meshes_combined", self.device, self.model
+            self.cfg, filepath, totalseg_dir, mesh_dir, self.device, self.model
         )
-        return {"structures_cfg": structures_cfg, "mesh_dir": "outputs/meshes_combined"}
+        return {"structures_cfg": structures_cfg, "mesh_dir": mesh_dir}
 
     def _on_advanced_scene_done(self, result: dict):
         self._stop_busy()
         self._render_combined_scene(result["structures_cfg"], result["mesh_dir"])
-        self.status_label.setText("Detaylı sahne yüklendi.")
+
+        # Sahne oluşur oluşmaz .glb'yi de üret ki "3B Görünüm" sekmesi hazır olsun
+        try:
+            os.makedirs(SCENE_EXPORT_DIR, exist_ok=True)
+            output_path = os.path.join(SCENE_EXPORT_DIR, SCENE_GLB_NAME)
+
+            export_scene_as_gltf(self._last_scene_mesh_dir, self._last_scene_structures_cfg, output_path)
+            self._scene_ready = True
+            self._send_glb_to_viewer()
+
+            self.status_label.setText(
+                "Detaylı sahne yüklendi ve 3B görüntüleyiciye aktarıldı.\n"
+                "Sol menüden '3B Görünüm' sekmesine geçebilirsiniz."
+            )
+        except Exception as e:
+            # Dışa aktarım başarısız olsa bile PyVista sahnesi zaten gösterildi,
+            # kullanıcının ana işini engellemeyelim, sadece bilgilendirelim.
+            self.status_label.setText(f"Detaylı sahne yüklendi. (GLB dışa aktarımı başarısız: {e})")
 
     def _on_advanced_scene_error(self, message: str):
         self._stop_busy()
         QMessageBox.critical(self, "Hata", f"Detaylı sahne oluşturulurken hata:\n{message}")
 
     def _render_combined_scene(self, structures_cfg, mesh_dir):
-        self.plotter.clear()
-        self.actors = {}
-        self.structure_actors = {}
+        self._last_scene_structures_cfg = structures_cfg
+        self._last_scene_mesh_dir = mesh_dir
 
-        while self.structure_controls_layout.count():
-            item = self.structure_controls_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        self.structure_table.setRowCount(0)
+        self.structure_opacity_labels.clear()
+        self.structure_opacity_sliders.clear()
+        self.structure_color_buttons.clear()
+        self.structure_visibility_checks.clear()
 
         for name, props in structures_cfg.items():
             mesh_path = os.path.join(mesh_dir, f"{name}.stl")
             if not os.path.exists(mesh_path):
                 continue
-            mesh = pv.read(mesh_path)
-            actor = self.plotter.add_mesh(mesh, color=props["color"], opacity=props["opacity"])
-            self.structure_actors[name] = actor
 
-            row = QFrame()
-            row_layout = QVBoxLayout(row)
-            row_layout.setContentsMargins(2, 2, 2, 2)
+            row_index = self.structure_table.rowCount()
+            self.structure_table.insertRow(row_index)
+            self.structure_table.setRowHeight(row_index, 42)
 
-            checkbox = QCheckBox(name)
+            name_item = QTableWidgetItem(name)
+            name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
+            self.structure_table.setItem(row_index, 0, name_item)
+
+            visible_widget = QWidget()
+            visible_layout = QHBoxLayout(visible_widget)
+            visible_layout.setContentsMargins(0, 0, 0, 0)
+            visible_layout.setAlignment(Qt.AlignCenter)
+            checkbox = QCheckBox()
             checkbox.setChecked(True)
             checkbox.stateChanged.connect(lambda state, n=name: self._toggle_structure(n, state))
-            row_layout.addWidget(checkbox)
+            visible_layout.addWidget(checkbox)
+            self.structure_visibility_checks[name] = checkbox
+            self.structure_table.setCellWidget(row_index, 1, visible_widget)
 
-            slider = self._make_slider(0, 100, int(props["opacity"] * 100),
-                                        lambda v, n=name: self._set_structure_opacity(n, v))
-            row_layout.addWidget(slider)
+            opacity_widget = QWidget()
+            opacity_layout = QHBoxLayout(opacity_widget)
+            opacity_layout.setContentsMargins(6, 0, 6, 0)
+            opacity_layout.setSpacing(8)
+            slider = QSlider(Qt.Horizontal)
+            slider.setMinimum(0)
+            slider.setMaximum(100)
+            slider.setValue(int(props["opacity"] * 100))
+            value_label = QLabel(f"%{slider.value()}")
+            value_label.setMinimumWidth(44)
+            slider.valueChanged.connect(lambda v, n=name: self._set_structure_opacity(n, v))
+            slider.valueChanged.connect(lambda v, lbl=value_label: lbl.setText(f"%{v}"))
+            opacity_layout.addWidget(slider, stretch=1)
+            opacity_layout.addWidget(value_label)
+            self.structure_opacity_labels[name] = value_label
+            self.structure_opacity_sliders[name] = slider
+            self.structure_table.setCellWidget(row_index, 2, opacity_widget)
 
-            color_btn = QPushButton("🎨 Renk")
+            color_btn = QPushButton("🎨")
+            color_btn.setToolTip(f"{name} rengini sec")
             color_btn.clicked.connect(lambda _, n=name: self._pick_structure_color(n))
-            row_layout.addWidget(color_btn)
+            self._set_structure_button_color(color_btn, props["color"])
+            self.structure_color_buttons[name] = color_btn
+            self.structure_table.setCellWidget(row_index, 3, color_btn)
 
-            self.structure_controls_layout.addWidget(row)
-
-        self.plotter.reset_camera()
+        self._switch_page("structures")
 
     def _toggle_structure(self, name, state):
-        if name in self.structure_actors:
-            self.structure_actors[name].SetVisibility(bool(state))
-            self.plotter.render()
+        self._run_in_viewer("setStructureVisible(%r, %s)" % (name, "true" if state else "false"))
 
     def _set_structure_opacity(self, name, value):
-        if name in self.structure_actors:
-            self.structure_actors[name].GetProperty().SetOpacity(value / 100)
-            self.plotter.render()
+        self._run_in_viewer("setStructureOpacity(%r, %s)" % (name, value / 100))
 
     def _pick_structure_color(self, name):
         color = QColorDialog.getColor()
-        if color.isValid() and name in self.structure_actors:
-            self.structure_actors[name].GetProperty().SetColor(color.redF(), color.greenF(), color.blueF())
-            self.plotter.render()
+        if color.isValid():
+            rgb = (color.redF(), color.greenF(), color.blueF())
+            if hasattr(self, "_last_scene_structures_cfg") and name in self._last_scene_structures_cfg:
+                self._last_scene_structures_cfg[name]["color"] = rgb
+            if name in self.structure_color_buttons:
+                self._set_structure_button_color(self.structure_color_buttons[name], rgb)
+            self._run_in_viewer("setStructureColor(%r, %s, %s, %s)" % ((name,) + rgb))
 
-    def _set_camera_view(self, azimuth, elevation):
-        if azimuth == 45:
-            self.plotter.view_isometric()
-        else:
-            self.plotter.camera_position = "xy"
-            self.plotter.camera.azimuth = azimuth
-            self.plotter.camera.elevation = elevation
-        self.plotter.render()
+    def _run_in_viewer(self, call: str):
+        """Three.js görüntüleyicisinde bir yapı kontrolü çalıştırır.
 
-    def on_load_raw_volume(self):
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "Ham BT/MR Görüntüsü Seç", "", "NIfTI Dosyaları (*.nii.gz *.nii)"
-        )
-        if not filepath:
+        Görüntüleyici henüz açılmamış / sahne yüklenmemişse sessizce atlanır;
+        sekmeye geçildiğinde _apply_structure_states_to_viewer() ile
+        mevcut ayarların tamamı yeniden uygulanır.
+        """
+        if not hasattr(self, "viewer_webview"):
             return
-        import nibabel as nib
-        img = nib.load(filepath)
-        data = img.get_fdata()
-        spacing = img.header.get_zooms()[:3]
+        self.viewer_webview.page().runJavaScript(
+            "if (window.%s) { window.%s; }" % (call.split("(", 1)[0], call)
+        )
 
-        self.plotter.clear()
-        self.actors = {}
-        self.structure_actors = {}
+    def _apply_structure_states_to_viewer(self):
+        """Yapılar sekmesindeki mevcut ayarları görüntüleyiciye topluca uygular.
 
-        grid = pv.ImageData(dimensions=data.shape, spacing=spacing)
-        grid.point_data["values"] = data.flatten(order="F")
-        self.plotter.add_volume(grid, cmap="gray", opacity="sigmoid")
-        self.plotter.reset_camera()
-        self.status_label.setText(f"Ham görüntü yüklendi: {os.path.basename(filepath)}")
+        Sahne yeniden yüklendiğinde materyaller .glb'deki hâline döner; bu yüzden
+        kullanıcının o ana kadar yaptığı değişiklikler tekrar uygulanmalı.
+        """
+        if not hasattr(self, "viewer_webview"):
+            return
+
+        for name, checkbox in self.structure_visibility_checks.items():
+            self._run_in_viewer(
+                "setStructureVisible(%r, %s)" % (name, "true" if checkbox.isChecked() else "false")
+            )
+        for name, slider in getattr(self, "structure_opacity_sliders", {}).items():
+            self._run_in_viewer("setStructureOpacity(%r, %s)" % (name, slider.value() / 100))
+        for name, props in getattr(self, "_last_scene_structures_cfg", {}).items():
+            color = props.get("color")
+            if color:
+                self._run_in_viewer("setStructureColor(%r, %s, %s, %s)" % ((name,) + tuple(color[:3])))
+
+    def on_export_glb(self):
+        if not hasattr(self, "_last_scene_structures_cfg"):
+            QMessageBox.warning(self, "Uyarı", "Önce 'Detaylı Sahne Oluştur' ile bir sahne üretmelisiniz.")
+            return
+
+        try:
+            os.makedirs(SCENE_EXPORT_DIR, exist_ok=True)
+            output_path = os.path.join(SCENE_EXPORT_DIR, SCENE_GLB_NAME)
+
+            export_scene_as_gltf(self._last_scene_mesh_dir, self._last_scene_structures_cfg, output_path)
+            self._scene_ready = True
+            self._send_glb_to_viewer()
+
+            QMessageBox.information(
+                self, "Başarılı",
+                f"Sahne kaydedildi ve 3B görüntüleyiciye aktarıldı.\n\n"
+                f"Dosya: {output_path}\n"
+                f"Adres: http://localhost:8766/model/{SCENE_GLB_NAME}"
+            )
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"Dışa aktarma sırasında hata:\n{e}")
+
+    def _start_viewer_server(self, directory: str, port: int = 8766):
+        """Three.js görüntüleyicisini yerel HTTP üzerinden yayınlar.
+
+        İki şeyi aynı origin'den servis eder:
+          /...          -> threejs_viewer klasörü (index.html + vendor/)
+          /model/<ad>   -> outputs/unity_export klasöründeki .glb dosyaları
+
+        Aynı origin olduğu için ayrı bir CORS ayarına ve ikinci bir porta
+        (eski 8765) gerek kalmıyor.
+        """
+        if getattr(self, "_viewer_server_thread", None) is not None:
+            return
+
+        scene_dir = SCENE_EXPORT_DIR
+
+        class ViewerRequestHandler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=directory, **kwargs)
+
+            def translate_path(self, path):
+                clean = path.split("?", 1)[0].split("#", 1)[0]
+                if clean.startswith("/model/"):
+                    # Yalnızca dosya adına izin ver -- klasör dışına çıkılmasın.
+                    name = os.path.basename(clean[len("/model/"):])
+                    return os.path.join(scene_dir, name)
+                return super().translate_path(path)
+
+            def end_headers(self):
+                # Sahne yeniden üretildiğinde tarayıcı eski .glb'yi göstermesin.
+                self.send_header("Cache-Control", "no-store")
+                super().end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        # ThreadingTCPServer şart: tarayıcı ES module'leri ve .glb'yi paralel
+        # bağlantılarla çekiyor. Tek iş parçacıklı TCPServer'da istekler
+        # kuyruğa girip zaman aşımına uğruyor ve sayfa boş kalıyor.
+        class ThreadedViewerServer(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+            def handle_error(self, request, client_address):
+                # Tarayıcı sayfa değiştirince bağlantıyı yarıda keser; bu
+                # normaldir, konsolu traceback ile doldurmasın.
+                if not isinstance(sys.exc_info()[1], (ConnectionError, BrokenPipeError)):
+                    super().handle_error(request, client_address)
+
+        server_class = ThreadedViewerServer
+        try:
+            httpd = server_class(("localhost", port), ViewerRequestHandler)
+        except OSError as error:
+            if error.winerror != 10048 or not self._is_local_server_ready(port, "/index.html"):
+                raise
+            print(f"Görüntüleyici sunucusu zaten çalışıyor: http://localhost:{port}/")
+            self._viewer_server_thread = False
+            return
+
+        def serve():
+            httpd.serve_forever()
+
+        self._viewer_httpd = httpd
+        self._viewer_server_thread = threading.Thread(target=serve, daemon=True)
+        self._viewer_server_thread.start()
+        print(f"3B görüntüleyici sunucusu başladı: http://localhost:{port}/")
+
+    @staticmethod
+    def _is_local_server_ready(port: int, path: str) -> bool:
+        try:
+            with urllib.request.urlopen(f"http://localhost:{port}{path}", timeout=2) as response:
+                return response.status == 200
+        except (OSError, urllib.error.URLError):
+            return False
+
+    def _send_glb_to_viewer(self):
+        """Yeni üretilen sahneyi açık olan görüntüleyiciye yükletir."""
+        if not hasattr(self, "viewer_webview"):
+            return
+        if not os.path.exists(os.path.join(SCENE_EXPORT_DIR, SCENE_GLB_NAME)):
+            return
+
+        # Sayfa henüz yüklenmemişse önce onu yükle; yükleme bitince
+        # _on_viewer_load_finished zaten sahneyi gönderecek.
+        if not self._viewer_load_started:
+            self._ensure_viewer_loaded()
+            return
+
+        self._start_viewer_server(VIEWER_DIR, port=8766)
+        script = "if (window.loadScene) { window.loadScene(%r); }" % ("model/" + SCENE_GLB_NAME)
+        self.viewer_webview.page().runJavaScript(script)
 
     def on_load_slices(self):
         filepath, _ = QFileDialog.getOpenFileName(
@@ -1270,21 +1474,21 @@ class LungViewerApp(QMainWindow):
         self.slice_panels["axial"].render(
             self.slice_image[axial_idx, :, :],
             self.slice_prob[axial_idx, :, :],
-            "Axial",
+            f"Axial ({axial_idx + 1}/{d})",
             self.slice_rotation["axial"],
             self.slice_zoom["axial"],
         )
         self.slice_panels["coronal"].render(
             self.slice_image[:, coronal_idx, :],
             self.slice_prob[:, coronal_idx, :],
-            "Coronal",
+            f"Coronal ({coronal_idx + 1}/{h})",
             self.slice_rotation["coronal"],
             self.slice_zoom["coronal"],
         )
         self.slice_panels["sagittal"].render(
             self.slice_image[:, :, sagittal_idx],
             self.slice_prob[:, :, sagittal_idx],
-            "Sagittal",
+            f"Sagittal ({sagittal_idx + 1}/{w})",
             self.slice_rotation["sagittal"],
             self.slice_zoom["sagittal"],
         )
@@ -1304,19 +1508,19 @@ class LungViewerApp(QMainWindow):
 
         self._expanded_panel = view_name
         self._expanded_index = index
-        self._expand_return_page = self.app_stack.currentWidget()
+        self._expand_return_page = self.slice_view_stack.currentIndex()
 
         panel.expand_btn.setVisible(False)  # başlıktaki "Geri" butonu zaten var
         panel.setParent(None)               # splitter'dan koparıyoruz, İÇİNDEKİ VERİ SİLİNMİYOR
         self.single_panel_host_layout.addWidget(panel)
         self.single_panel_title.setText(view_name.capitalize())
 
-        self.app_stack.setCurrentWidget(self.single_panel_page)
+        self.slice_view_stack.setCurrentIndex(1)
         panel.canvas.draw_idle()
 
     def _restore_expanded_panel(self):
         if self._expanded_panel is None:
-            self.app_stack.setCurrentIndex(0)
+            self.slice_view_stack.setCurrentIndex(0)
             return
 
         view_name = self._expanded_panel
@@ -1326,12 +1530,12 @@ class LungViewerApp(QMainWindow):
         self.slice_splitter.insertWidget(self._expanded_index, panel)
         panel.expand_btn.setVisible(True)
 
-        return_page = self._expand_return_page or self.app_stack.widget(0)
+        return_page = self._expand_return_page if self._expand_return_page is not None else 0
         self._expanded_panel = None
         self._expanded_index = None
         self._expand_return_page = None
 
-        self.app_stack.setCurrentWidget(return_page)
+        self.slice_view_stack.setCurrentIndex(return_page)
         panel.canvas.draw_idle()
 
     def _zoom_slice(self, view_name, factor):
@@ -1374,6 +1578,53 @@ QFrame#topRibbon {
     background-color: #151a22;
     border: 1px solid #2a3140;
     border-radius: 14px;
+}
+
+QFrame#sideNav {
+    background-color: #10151d;
+    border: 1px solid #2a3140;
+    border-radius: 14px;
+}
+
+QFrame#contentShell {
+    background-color: #10151d;
+    border: 1px solid #2a3140;
+    border-radius: 14px;
+}
+
+QLabel#navTitle {
+    color: #f4f7fb;
+    font-size: 17px;
+    font-weight: 700;
+}
+
+QLabel#navSubtitle {
+    color: #8f99aa;
+    font-size: 11px;
+    margin-bottom: 6px;
+}
+
+QFrame#sideNav QPushButton {
+    text-align: left;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    border-radius: 10px;
+    background-color: transparent;
+    color: #b9c5d8;
+}
+
+QFrame#sideNav QPushButton:hover {
+    background-color: #1a2638;
+    border-left: 3px solid #4a6bb0;
+}
+
+QFrame#sideNav QPushButton:checked {
+    background-color: #1f2f47;
+    border: 1px solid #375889;
+    border-left: 3px solid #72a8ff;
+    color: #f4f7fb;
+    font-weight: 700;
 }
 
 QTabWidget#toolsTabs::pane {
@@ -1481,6 +1732,23 @@ QTabBar::tab:selected {
 QScrollArea {
     border: none;
 }
+
+QTableWidget {
+    background-color: #141a24;
+    alternate-background-color: #1a2331;
+    border: 1px solid #2a3140;
+    border-radius: 10px;
+    gridline-color: #273346;
+}
+
+QHeaderView::section {
+    background-color: #1c293d;
+    color: #dbe5f2;
+    border: none;
+    border-right: 1px solid #273346;
+    padding: 8px;
+    font-weight: 600;
+}
 QScrollBar:vertical {
     background: #1a1f28;
     width: 10px;
@@ -1500,12 +1768,144 @@ QFrame {
 QMessageBox {
     background-color: #1a1f28;
 }
+
+/* ==========================================================================
+   Dock paneli mimarisi (sürüklenebilir / yüzen paneller)
+   ========================================================================== */
+
+QMainWindow::separator {
+    background: #10141b;
+    width: 6px;
+    height: 6px;
+}
+QMainWindow::separator:hover {
+    background: #3d6fd4;
+}
+
+QDockWidget {
+    color: #e6e9ef;
+}
+
+QDockWidget::title {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #212836, stop:1 #1a202b);
+    border: 1px solid #2a3140;
+    border-bottom: 2px solid #3d6fd4;
+    border-radius: 8px 8px 0 0;
+    padding: 8px 12px;
+    text-align: left;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+QDockWidget::close-button, QDockWidget::float-button {
+    border: none;
+    background: transparent;
+    padding: 2px;
+    icon-size: 12px;
+}
+QDockWidget::close-button:hover, QDockWidget::float-button:hover {
+    background: #3d6fd4;
+    border-radius: 4px;
+}
+
+/* Sekmeli hale getirilmiş panellerin sekmeleri */
+QTabBar::tab {
+    background: #1a202b;
+    color: #9aa6bb;
+    border: 1px solid #2a3140;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    padding: 8px 18px;
+    margin-right: 2px;
+    font-weight: 600;
+}
+QTabBar::tab:selected {
+    background: #262f40;
+    color: #ffffff;
+    border-bottom: 2px solid #3d6fd4;
+}
+QTabBar::tab:hover:!selected {
+    background: #222a38;
+    color: #d7dEEA;
+}
+
+/* ==========================================================================
+   Üst araç çubuğu
+   ========================================================================== */
+
+QToolBar#mainToolBar {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #1b2230, stop:1 #151a23);
+    border: none;
+    border-bottom: 1px solid #2a3140;
+    padding: 6px 10px;
+    spacing: 6px;
+}
+
+QToolBar#mainToolBar QToolButton {
+    background: transparent;
+    color: #c7d1e0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: 600;
+}
+QToolBar#mainToolBar QToolButton:hover {
+    background: #262f40;
+    border: 1px solid #3d6fd4;
+    color: #ffffff;
+}
+QToolBar#mainToolBar QToolButton:pressed {
+    background: #3d6fd4;
+}
+
+QToolBar::separator {
+    background: #2a3140;
+    width: 1px;
+    margin: 4px 8px;
+}
+
+QLabel#appTitle {
+    font-size: 16px;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: 0.5px;
+}
+
+QLabel#navSubtitle {
+    color: #6b7688;
+    font-size: 11px;
+}
+
+QMenu {
+    background: #1a202b;
+    border: 1px solid #2a3140;
+    border-radius: 8px;
+    padding: 6px;
+}
+QMenu::item {
+    padding: 7px 24px 7px 12px;
+    border-radius: 5px;
+}
+QMenu::item:selected {
+    background: #3d6fd4;
+    color: #ffffff;
+}
 """
 
 
 def main():
-    with open("configs/config.yaml", encoding="utf-8") as f:
+    config_path = os.path.join(BASE_DIR, "configs", "config.yaml")
+    with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+
+    # Normalize project paths for packaged execution from arbitrary cwd.
+    for key, value in cfg.get("paths", {}).items():
+        if isinstance(value, str) and not os.path.isabs(value):
+            cfg["paths"][key] = os.path.join(BASE_DIR, value)
+
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setStyleSheet(DARK_STYLESHEET)
     window = LungViewerApp(cfg)

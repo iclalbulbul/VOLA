@@ -40,7 +40,13 @@ def label_to_mesh(mask: np.ndarray, label_value: int, spacing: tuple[float, floa
     # PyVista'nın beklediği yüz formatı: [3, i0, i1, i2, 3, i0, i1, i2, ...]
     faces_pv = np.hstack([[3, *f] for f in faces]).astype(np.int64)
     mesh = pv.PolyData(verts, faces_pv)
-    mesh = mesh.smooth(n_iter=15)  # voxel'den kaynaklanan "merdiven" görünümünü yumuşat
+    # Taubin smoothing: normal Laplacian smoothing'den farklı olarak
+    # yapıyı "küçültmeden" (shrinkage olmadan) yumuşatıyor -- akciğer/damar
+    # gibi ince yapılarda hacim kaybını önlemek için önemli.
+    mesh = mesh.smooth_taubin(n_iter=60, pass_band=0.05)
+
+    # Ekstra ince bir Laplacian geçişi, kalan küçük pürüzleri de alır.
+    mesh = mesh.smooth(n_iter=20, relaxation_factor=0.1)
 
     return mesh
 
@@ -60,3 +66,41 @@ def export_all_structures(mask: np.ndarray, spacing: tuple, structures_cfg: dict
             meshes[name] = mesh
 
     return meshes
+
+def export_scene_as_gltf(mesh_dir: str, structures_cfg: dict, output_path: str):
+    """Her yapıya, vertex color yerine GERÇEK bir glTF PBR materyali atar.
+    Vertex color bazı içe aktarıcılarda (Unity'nin glTFast'ı dahil) güvenilir
+    okunmuyor; materyal olarak tanımlamak evrensel olarak doğru render edilir.
+
+    Saydamlık (opacity < 1.0) için alphaMode='BLEND' zorunludur -- yoksa
+    çoğu içe aktarıcı rengi opak (mat) render eder, alfa değerini yok sayar.
+    """
+    import trimesh
+
+    scene = trimesh.Scene()
+
+    for name, props in structures_cfg.items():
+        stl_path = os.path.join(mesh_dir, f"{name}.stl")
+        if not os.path.exists(stl_path):
+            continue
+
+        mesh = trimesh.load(stl_path)
+
+        color = props["color"]
+        opacity = props.get("opacity", 1.0)
+        rgba_float = [color[0], color[1], color[2], opacity]
+
+        alpha_mode = "BLEND" if opacity < 1.0 else "OPAQUE"
+
+        material = trimesh.visual.material.PBRMaterial(
+            baseColorFactor=rgba_float,
+            metallicFactor=0.0,
+            roughnessFactor=0.6,
+            alphaMode=alpha_mode,
+        )
+        mesh.visual = trimesh.visual.TextureVisuals(material=material)
+
+        scene.add_geometry(mesh, node_name=name)
+
+    scene.export(output_path)
+    print(f"glTF sahnesi kaydedildi: {output_path}")

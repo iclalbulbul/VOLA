@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LungViewer 3B Görünüm</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+  #canvas-host { position: fixed; inset: 0; }
+  #overlay {
+    position: fixed; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+    text-align: center; color: #dfe3e8; font: 14px/1.6 "Segoe UI", Arial, sans-serif;
+    pointer-events: none; padding: 0 24px; white-space: pre-line;
+  }
+  #overlay.error { color: #ff8a80; }
+  #hint {
+    position: fixed; left: 12px; bottom: 10px; color: #7a8290;
+    font: 12px/1.5 "Segoe UI", Arial, sans-serif; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div id="canvas-host"></div>
+  <div id="overlay">Sahne yükleniyor…</div>
+  <div id="hint">Sol tık: döndür &nbsp;·&nbsp; Sağ tık: kaydır &nbsp;·&nbsp; Tekerlek: yakınlaştır</div>
+
+<!--
+  NOT: QtWebEngine 5.15 = Chromium 83. Bu motorda import map DESTEKLENMİYOR,
+  bu yüzden three.js CDN'den bare specifier ("three") ile yüklenemez.
+  Kütüphane vendor/ klasörüne indirildi ve import yolları göreli hâle getirildi.
+  Aynı sebeple burada `??=`, `Array.at()`, `String.replaceAll()` ve
+  top-level await KULLANILMAMALIDIR.
+-->
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+import { OrbitControls } from './vendor/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from './vendor/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from './vendor/jsm/environments/RoomEnvironment.js';
+
+const host = document.getElementById('canvas-host');
+const overlay = document.getElementById('overlay');
+
+window.__viewerStatus = 'baslatiliyor';
+window.__viewerError = null;
+
+function setStatus(text, isError) {
+  overlay.textContent = text || '';
+  overlay.style.display = text ? 'block' : 'none';
+  overlay.className = isError ? 'error' : '';
+  if (isError) { window.__viewerError = text; }
+}
+
+/* ---------------------------------------------------------------- renderer */
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+host.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 5000);
+camera.position.set(0, 0, 10);
+
+/* ------------------------------------------------------------------ kontrol */
+// Unity'deki OrbitCameraController ile aynı eşleme:
+// sol tık = döndür, sağ tık = kaydır, tekerlek = yakınlaştır.
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.screenSpacePanning = true;
+controls.mouseButtons = {
+  LEFT: THREE.MOUSE.ROTATE,
+  MIDDLE: THREE.MOUSE.DOLLY,
+  RIGHT: THREE.MOUSE.PAN
+};
+// Sağ tıkta tarayıcı bağlam menüsü açılmasın, pan kesilmesin.
+renderer.domElement.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+/* -------------------------------------------------------------- aydınlatma */
+// PBR materyallerin "parlak/gerçekçi" görünmesi environment map'e bağlı.
+// Harici .hdr dosyası indirmek yerine three.js'in RoomEnvironment'ını
+// PMREMGenerator ile stüdyo tipi bir yansıma ortamına çeviriyoruz --
+// çevrimdışı çalışır ve ek indirme gerektirmez.
+const pmrem = new THREE.PMREMGenerator(renderer);
+pmrem.compileEquirectangularShader();
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const hemi = new THREE.HemisphereLight(0xdff0ff, 0x2b2f36, 1.1);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+keyLight.position.set(1, 1.6, 1.2);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0xbcd4ff, 0.7);
+fillLight.position.set(-1.4, -0.4, -1);
+scene.add(fillLight);
+
+/* ------------------------------------------------------------------- model */
+
+let currentModel = null;
+const loader = new GLTFLoader();
+
+function disposeModel(root) {
+  root.traverse(function (obj) {
+    if (!obj.isMesh) { return; }
+    if (obj.geometry) { obj.geometry.dispose(); }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      if (mats[i]) { mats[i].dispose(); }
+    }
+  });
+  scene.remove(root);
+}
+
+function prepareMaterials(root) {
+  root.traverse(function (obj) {
+    if (!obj.isMesh) { return; }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) { continue; }
+      if (m.transparent) {
+        // Yarı saydam loblar derinlik tamponuna yazarsa içlerindeki damar ve
+        // tümör gizlenir. depthWrite=false, iç yapıların görünmesini sağlar.
+        m.depthWrite = false;
+      } else {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    }
+  });
+}
+
+/** Unity'deki FrameCameraOnModel'in karşılığı: modeli kadraja oturtur. */
+function frameCameraOn(root) {
+  const box = new THREE.Box3().setFromObject(root);
+  if (box.isEmpty()) { return; }
+
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const center = sphere.center;
+  const radius = Math.max(sphere.radius, 1e-4);
+
+  // Küre yerine kutunun gerçek en/boyuna göre kadraj: küre payı akciğer gibi
+  // yassı yapılarda modeli gereksiz küçük bırakıyor.
+  const size = box.getSize(new THREE.Vector3());
+  const fov = THREE.MathUtils.degToRad(camera.fov);
+  const halfV = size.y / 2;
+  const halfH = (size.x / 2) / camera.aspect;
+  const distance = (Math.max(halfV, halfH) / Math.tan(fov / 2)) * 1.15 + size.z / 2;
+
+  const dir = new THREE.Vector3(0, 0.35, 1).normalize();
+  camera.position.copy(center).addScaledVector(dir, distance);
+  camera.near = Math.max(distance / 1000, 0.01);
+  camera.far = distance * 20;
+  camera.updateProjectionMatrix();
+
+  controls.target.copy(center);
+  controls.minDistance = radius * 0.15;
+  controls.maxDistance = distance * 8;
+  controls.update();
+
+  // Gölge kamerası modeli kapsasın, yoksa gölgeler kırpılır.
+  keyLight.position.copy(center).add(new THREE.Vector3(1, 1.6, 1.2).multiplyScalar(radius * 2));
+  keyLight.target.position.copy(center);
+  scene.add(keyLight.target);
+  const cam = keyLight.shadow.camera;
+  cam.left = -radius * 1.5; cam.right = radius * 1.5;
+  cam.top = radius * 1.5; cam.bottom = -radius * 1.5;
+  cam.near = radius * 0.1; cam.far = radius * 10;
+  cam.updateProjectionMatrix();
+}
+
+function loadScene(url) {
+  setStatus('Sahne yükleniyor…', false);
+  window.__viewerStatus = 'yukleniyor';
+  window.__viewerError = null;
+
+  loader.load(
+    url,
+    function (gltf) {
+      if (currentModel) { disposeModel(currentModel); currentModel = null; }
+      currentModel = gltf.scene;
+      prepareMaterials(currentModel);
+      scene.add(currentModel);
+      frameCameraOn(currentModel);
+      applyStructureState();  // Yapılar sekmesindeki ayarları geri uygula
+
+      let meshCount = 0;
+      currentModel.traverse(function (o) { if (o.isMesh) { meshCount++; } });
+      window.__viewerStatus = 'yuklendi:' + meshCount;
+      setStatus('', false);
+      console.log('Sahne yüklendi: ' + url + ' (' + meshCount + ' mesh)');
+    },
+    undefined,
+    function (err) {
+      window.__viewerStatus = 'hata';
+      const msg = (err && err.message) ? err.message : String(err);
+      setStatus('Sahne yüklenemedi: ' + url + '\n' + msg, true);
+      console.error('Sahne yüklenemedi:', err);
+    }
+  );
+}
+
+// Python arayüzü sahneyi yeniden ürettiğinde bunu çağırır.
+window.loadScene = loadScene;
+
+/* ------------------------------------------------- yapı (structure) kontrolü */
+// "Yapılar" sekmesindeki görünürlük / saydamlık / renk ayarları buradan uygulanır.
+// glTF düğüm adları Python'daki structures_cfg anahtarlarıyla aynıdır
+// (lung_upper_lobe_left, airway, artery, vein, tumor ...).
+
+function findStructure(name) {
+  if (!currentModel) { return null; }
+  let hit = null;
+  currentModel.traverse(function (obj) {
+    if (hit) { return; }
+    // glTF dışa aktarımında düğüm adı "tumor" ya da "tumor.stl" olabiliyor.
+    const base = String(obj.name).split('.')[0];
+    if (base === name) { hit = obj; }
+  });
+  return hit;
+}
+
+function eachMaterial(root, fn) {
+  root.traverse(function (obj) {
+    if (!obj.isMesh) { return; }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      if (mats[i]) { fn(mats[i], obj); }
+    }
+  });
+}
+
+// Ayarlar burada saklanır ve HER sahne yüklemesinden sonra yeniden uygulanır.
+// Böylece Python'un çağrı sırası önemli olmaktan çıkar: kullanıcı sahne
+// yüklenmeden önce bir ayar değiştirse bile kaybolmaz.
+const structureState = {};
+
+function stateFor(name) {
+  if (!structureState[name]) { structureState[name] = {}; }
+  return structureState[name];
+}
+
+function applyStructureState() {
+  for (const name in structureState) {
+    const st = structureState[name];
+    if (st.visible !== undefined) { applyVisible(name, st.visible); }
+    if (st.opacity !== undefined) { applyOpacity(name, st.opacity); }
+    if (st.color !== undefined) { applyColor(name, st.color[0], st.color[1], st.color[2]); }
+  }
+}
+
+function applyVisible(name, visible) {
+  const node = findStructure(name);
+  if (node) { node.visible = !!visible; }
+}
+
+window.setStructureVisible = function (name, visible) {
+  stateFor(name).visible = !!visible;
+  applyVisible(name, visible);
+};
+
+window.setStructureOpacity = function (name, opacity) {
+  stateFor(name).opacity = opacity;
+  applyOpacity(name, opacity);
+};
+
+window.setStructureColor = function (name, r, g, b) {
+  stateFor(name).color = [r, g, b];
+  applyColor(name, r, g, b);
+};
+
+function applyOpacity(name, opacity) {
+  const node = findStructure(name);
+  if (!node) { return; }
+  eachMaterial(node, function (m, mesh) {
+    m.opacity = opacity;
+    m.transparent = opacity < 1.0;
+    // Saydam yapılar derinlik yazarsa içlerindeki damar/tümör gizlenir.
+    m.depthWrite = !m.transparent;
+    mesh.castShadow = !m.transparent;
+    mesh.receiveShadow = !m.transparent;
+    m.needsUpdate = true;
+  });
+}
+
+function applyColor(name, r, g, b) {
+  const node = findStructure(name);
+  if (!node) { return; }
+  eachMaterial(node, function (m) {
+    m.color.setRGB(r, g, b);
+    m.needsUpdate = true;
+  });
+}
+
+/** Sahnedeki yapı adlarını döndürür (hata ayıklama / doğrulama için). */
+window.getStructures = function () {
+  const names = [];
+  if (currentModel) {
+    currentModel.traverse(function (obj) {
+      if (obj.isMesh || obj.children.length) {
+        const base = String(obj.name).split('.')[0];
+        if (base && names.indexOf(base) === -1) { names.push(base); }
+      }
+    });
+  }
+  return names;
+};
+
+/* ------------------------------------------------------------------ döngü */
+
+function onResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+
+renderer.setAnimationLoop(function () {
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+/* ---------------------------------------------------------------- başlangıç */
+
+// model parametresi boşsa hiçbir şey yükleme: diskte önceki hastadan kalmış
+// bir .glb'yi göstermek, kullanıcının yeni hastaya baktığını sanmasına yol açar.
+const params = new URLSearchParams(window.location.search);
+const initialModel = params.get('model');
+if (initialModel) {
+  loadScene(initialModel);
+} else {
+  window.__viewerStatus = 'sahne-yok';
+  setStatus('Henüz bir sahne oluşturulmadı.\n"Detaylı Sahne Oluştur" ile bir BT görüntüsü işleyin.', false);
+}
+</script>
+</body>
+</html>
