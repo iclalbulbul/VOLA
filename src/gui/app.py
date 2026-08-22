@@ -1221,10 +1221,42 @@ class LungViewerApp(QMainWindow):
                 [totalseg, "-i", filepath, "-o", totalseg_dir, "-ta", task],
                 check=True
             )
-        structures_cfg, self.model = build_combined_scene(
-            self.cfg, filepath, totalseg_dir, mesh_dir, self.device, self.model
-        )
+        try:
+            structures_cfg, self.model = build_combined_scene(
+                self.cfg, filepath, totalseg_dir, mesh_dir, self.device, self.model
+            )
+        finally:
+            # Hata olsa da olmasa da GPU belleği bırakılmalı.
+            self._release_gpu_memory("detaylı sahne")
+
         return {"structures_cfg": structures_cfg, "mesh_dir": mesh_dir}
+
+    def _release_gpu_memory(self, context: str = ""):
+        """PyTorch'un ayırdığı GPU belleğini sürücüye geri verir.
+
+        3B U-Net sliding-window çıkarımı çok sayıda büyük ara tensör üretiyor.
+        PyTorch bunları kendi önbelleğinde (caching allocator) tutup sürücüye
+        iade etmiyor. Ardından Three.js görüntüleyicisi AYNI GPU'dan bellek
+        istediğinde yer kalmıyor ve arayüz kasıyordu -- ekran kartı resetlenince
+        düzelmesinin sebebi buydu.
+        """
+        import gc
+
+        gc.collect()
+        if not torch.cuda.is_available():
+            return
+
+        try:
+            before = torch.cuda.memory_reserved() / 1024 ** 2
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+            after = torch.cuda.memory_reserved() / 1024 ** 2
+            print(
+                f"GPU belleği serbest bırakıldı ({context}): "
+                f"{before:.0f} MB -> {after:.0f} MB"
+            )
+        except Exception as error:      # bellek temizliği asla akışı bozmamalı
+            print(f"GPU belleği bırakılamadı: {error}")
 
     def _on_advanced_scene_done(self, result: dict):
         self._stop_busy()
@@ -1611,6 +1643,7 @@ class LungViewerApp(QMainWindow):
 
     def _on_slices_done(self, result, filepath):
         self._stop_busy()
+        self._release_gpu_memory("2B kesit analizi")
         self.slice_image, self.slice_prob, self.slice_spacing, self.model = result
         if hasattr(self, "slice_panels"):
             self.slice_panels["axial"].set_plane_spacing((self.slice_spacing[0], self.slice_spacing[1]))
@@ -1622,6 +1655,7 @@ class LungViewerApp(QMainWindow):
 
     def _on_slices_error(self, message: str):
         self._stop_busy()
+        self._release_gpu_memory("2B kesit analizi (hata)")
         QMessageBox.critical(self, "Hata", f"Kesit analizi sırasında hata:\n{message}")
 
     def _update_slice_views(self):

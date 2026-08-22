@@ -117,10 +117,21 @@ function disposeModel(root) {
     if (obj.geometry) { obj.geometry.dispose(); }
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (let i = 0; i < mats.length; i++) {
-      if (mats[i]) { mats[i].dispose(); }
+      const m = mats[i];
+      if (!m) { continue; }
+      // Materyalin tuttuğu dokular ayrıca bırakılmalı; dispose() onları
+      // otomatik serbest bırakmıyor.
+      for (const key in m) {
+        const value = m[key];
+        if (value && value.isTexture) { value.dispose(); }
+      }
+      m.dispose();
     }
   });
   scene.remove(root);
+  // GPU'daki program/render listesi önbelleğini de bırak: yeni hasta
+  // yüklendikçe birikip GPU belleğini doldurabiliyor.
+  renderer.renderLists.dispose();
 }
 
 function prepareMaterials(root) {
