@@ -132,6 +132,51 @@ def build_python_runtime(target: Path, source_venv: Path, cache_dir: Path) -> No
     prune_site_packages(runtime / "Lib" / "site-packages")
 
 
+def swap_torch_cpu(target: Path, cache_dir: Path) -> None:
+    """Paketteki CUDA'li torch'u CPU-only surumuyle degistirir.
+
+    Neden: hastane/ofis bilgisayarlarinda NVIDIA karti yok. CUDA'li torch
+    orada GPU kodunu zaten hic calistirmiyor, sadece ~4 GB yer kapliyor.
+    CPU-only surum ayni hizda calisir (ikisi de ayni CPU cekirdeklerini
+    kullanir); fark yalnizca GPU'lu makinelerde ortaya cikar.
+    """
+    site_packages = target / "python" / "Lib" / "site-packages"
+    torch_dir = site_packages / "torch"
+
+    before = dir_size(torch_dir) if torch_dir.is_dir() else 0
+    log(f"CUDA'li torch kaldiriliyor ({human(before)})")
+    shutil.rmtree(torch_dir, ignore_errors=True)
+    for leftover in site_packages.glob("torch-*.dist-info"):
+        shutil.rmtree(leftover, ignore_errors=True)
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    log("CPU-only torch indiriliyor (download.pytorch.org/whl/cpu)")
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "pip", "download", "torch",
+            "--index-url", "https://download.pytorch.org/whl/cpu",
+            "--no-deps", "--only-binary", ":all:",
+            "-d", str(cache_dir),
+        ],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        print(result.stdout[-2000:])
+        print(result.stderr[-2000:])
+        raise SystemExit("CPU torch indirilemedi")
+
+    wheels = sorted(cache_dir.glob("torch-*.whl"), key=lambda p: p.stat().st_mtime)
+    if not wheels:
+        raise SystemExit("CPU torch wheel bulunamadi")
+
+    log(f"aciliyor: {wheels[-1].name}")
+    with zipfile.ZipFile(wheels[-1]) as zf:
+        zf.extractall(site_packages)
+
+    after = dir_size(site_packages / "torch")
+    log(f"torch: {human(before)} -> {human(after)}  (kazanc {human(before - after)})")
+
+
 def copy_project(target: Path) -> None:
     for name in INCLUDE_DIRS:
         source = ROOT / name
@@ -228,7 +273,7 @@ def main() -> int:
     parser.add_argument("--name", default="LungViewer", help="Uygulama/exe adi")
     parser.add_argument("--out", default=str(ROOT / "dist"), help="Cikti klasoru")
     parser.add_argument("--cpu", action="store_true",
-                        help="Paketi CPU surumu olarak isaretle (OKUBENI metni)")
+                        help="CUDA'li torch'u CPU-only surumuyle degistir (GPU'suz makineler icin)")
     args = parser.parse_args()
 
     source_venv = Path(args.venv).resolve()
@@ -247,6 +292,8 @@ def main() -> int:
     target.mkdir(parents=True, exist_ok=True)
 
     build_python_runtime(target, source_venv, cache_dir)
+    if args.cpu:
+        swap_torch_cpu(target, cache_dir)
     copy_project(target)
     build_launcher(target, args.name)
     write_readme(target, args.name, args.cpu)
