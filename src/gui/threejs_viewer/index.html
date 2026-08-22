@@ -359,11 +359,62 @@ renderer.setAnimationLoop(function () {
   renderer.render(scene, camera);
 });
 
+/* ------------------------------------------------------------------ WebXR */
+// VR yalnızca ?vr=1 ile açıldığında etkinleşir. Sebebi: uygulama içindeki
+// QtWebEngine (Chromium 83) WebXR'ı DESTEKLEMİYOR; orada buton "VR NOT
+// SUPPORTED" yazan ölü bir düğme olarak görünürdü. Python tarafındaki
+// "VR'da Aç" butonu sayfayı sistem tarayıcısında bu parametreyle açar.
+
+function setupVR() {
+  renderer.xr.enabled = true;
+
+  import('./vendor/jsm/webxr/VRButton.js').then(function (mod) {
+    document.body.appendChild(mod.VRButton.createButton(renderer));
+  }).catch(function (err) {
+    setStatus('VR başlatılamadı: ' + err, true);
+  });
+
+  // Model milimetre ölçeğinde (~300 birim). VR'da 1 birim = 1 metre olduğu
+  // için ölçeklenmezse kullanıcı 300 metrelik bir akciğerin içinde kalır.
+  let saved = null;
+
+  renderer.xr.addEventListener('sessionstart', function () {
+    if (!currentModel) { return; }
+    saved = {
+      position: currentModel.position.clone(),
+      scale: currentModel.scale.clone()
+    };
+
+    const box = new THREE.Box3().setFromObject(currentModel);
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+
+    currentModel.scale.setScalar(0.7 / maxDim);   // ~70 cm'lik bir model
+    currentModel.position.set(0, 0, 0);
+
+    // Ölçekten SONRA yeniden ölç: merkezi kullanıcının önüne, göz hizasına al.
+    const scaled = new THREE.Box3().setFromObject(currentModel);
+    const center = scaled.getCenter(new THREE.Vector3());
+    currentModel.position.set(-center.x, 1.3 - center.y, -0.8 - center.z);
+  });
+
+  renderer.xr.addEventListener('sessionend', function () {
+    if (currentModel && saved) {
+      currentModel.position.copy(saved.position);
+      currentModel.scale.copy(saved.scale);
+      saved = null;
+    }
+  });
+}
+
 /* ---------------------------------------------------------------- başlangıç */
 
 // model parametresi boşsa hiçbir şey yükleme: diskte önceki hastadan kalmış
 // bir .glb'yi göstermek, kullanıcının yeni hastaya baktığını sanmasına yol açar.
 const params = new URLSearchParams(window.location.search);
+
+if (params.get('vr') === '1') { setupVR(); }
+
 const initialModel = params.get('model');
 if (initialModel) {
   loadScene(initialModel);
