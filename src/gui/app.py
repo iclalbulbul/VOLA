@@ -820,6 +820,18 @@ class LungViewerApp(QMainWindow):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
+        # --- Tümör ölçümleri -------------------------------------------------
+        self.measurement_box = QGroupBox("📏  Tümör Ölçümleri")
+        self.measurement_box.setObjectName("measurementBox")
+        measurement_layout = QVBoxLayout(self.measurement_box)
+        measurement_layout.setContentsMargins(12, 8, 12, 10)
+        measurement_layout.setSpacing(4)
+        self.measurement_label = QLabel("Sahne oluşturulunca ölçümler burada görünecek.")
+        self.measurement_label.setWordWrap(True)
+        self.measurement_label.setTextFormat(Qt.RichText)
+        measurement_layout.addWidget(self.measurement_label)
+        layout.addWidget(self.measurement_box)
+
         self.structure_search = QLineEdit()
         self.structure_search.setPlaceholderText("Yapi ara...")
         self.structure_search.textChanged.connect(self._filter_structure_table)
@@ -1269,7 +1281,35 @@ class LungViewerApp(QMainWindow):
             self.structure_color_buttons[name] = color_btn
             self.structure_table.setCellWidget(row_index, 3, color_btn)
 
+        self._update_measurements(mesh_dir)
         self._switch_page("structures")
+
+    def _update_measurements(self, mesh_dir: str):
+        """Tümör ölçümlerini hesaplayıp Yapılar panelinde gösterir.
+
+        Ölçüm başarısız olsa bile sahne gösterimi engellenmemeli -- bu yüzden
+        tüm hatalar yutulup panele bilgi mesajı yazılıyor.
+        """
+        self._last_measurements = None
+        try:
+            from src.analysis.measurements import measure_tumor, format_report_lines
+
+            measurements = measure_tumor(mesh_dir)
+        except Exception as error:
+            self.measurement_label.setText(f"Ölçüm yapılamadı: {error}")
+            return
+
+        if measurements is None:
+            self.measurement_label.setText("Bu görüntüde tümör tespit edilmedi.")
+            return
+
+        self._last_measurements = measurements
+        rows = "".join(
+            f"<tr><td style='color:#9aa6bb; padding-right:12px;'>{label}</td>"
+            f"<td style='color:#ffffff; font-weight:600;'>{value}</td></tr>"
+            for label, value in format_report_lines(measurements)
+        )
+        self.measurement_label.setText(f"<table cellspacing='3'>{rows}</table>")
 
     def _toggle_structure(self, name, state):
         self._run_in_viewer("setStructureVisible(%r, %s)" % (name, "true" if state else "false"))
