@@ -408,10 +408,24 @@ function onResize() {
 }
 window.addEventListener('resize', onResize);
 
-renderer.setAnimationLoop(function () {
+function renderLoop() {
   controls.update();
   renderer.render(scene, camera);
-});
+}
+renderer.setAnimationLoop(renderLoop);
+
+/**
+ * Render döngüsünü duraklatır/sürdürür.
+ *
+ * Segmentasyon sırasında TotalSegmentator ve 3B U-Net GPU'yu neredeyse
+ * tamamen dolduruyor. WebGL aynı anda her karede render etmeye devam edince
+ * ekran kartı paylaşılamıyor ve tüm sistem donuyordu. Analiz boyunca
+ * Python tarafı burayı duraklatıyor.
+ */
+window.setRenderingPaused = function (paused) {
+  renderer.setAnimationLoop(paused ? null : renderLoop);
+  return !paused;
+};
 
 /* ------------------------------------------------------------------ WebXR */
 // VR yalnızca ?vr=1 ile açıldığında etkinleşir. Sebebi: uygulama içindeki
