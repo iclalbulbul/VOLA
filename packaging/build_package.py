@@ -38,7 +38,7 @@ EMBED_URL = (
 ROOT = Path(__file__).resolve().parent.parent
 
 # Pakete girecek proje icerigi
-INCLUDE_DIRS = ["src", "configs"]
+INCLUDE_DIRS = ["src", "configs", "assets"]
 INCLUDE_FILES = ["requirements.txt"]
 MODEL_FILE = Path("outputs") / "checkpoints" / "best_model.pth"
 
@@ -222,6 +222,10 @@ def build_launcher(target: Path, app_name: str) -> None:
 
     # Açılış ekranı: uygulama 30-60 sn'de açıldığı için kullanıcı bu süre
     # boyunca bir şey görmezse programın çöktüğünü sanıyor.
+    icon = ROOT / "assets" / "vola.ico"
+    if icon.is_file():
+        command += ["--icon", str(icon)]
+
     splash = ROOT / "packaging" / "splash.png"
     if splash.is_file():
         command += ["--splash", str(splash)]
@@ -241,8 +245,8 @@ def build_launcher(target: Path, app_name: str) -> None:
 def write_readme(target: Path, app_name: str, cpu_only: bool) -> None:
     variant = "CPU (ekran karti gerektirmez)" if cpu_only else "GPU (NVIDIA CUDA)"
     (target / "OKUBENI.txt").write_text(
-        f"""LungViewer - Akciger BT Tumor Analizi
-=====================================
+        f"""VOLA - AI & 3D Respiratory Simulation
+=======================================
 
 Surum: {variant}
 
@@ -277,7 +281,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="LungViewer dagitim paketi olusturur")
     parser.add_argument("--venv", default=str(ROOT / "venv"),
                         help="Paketlenecek sanal ortam (varsayilan: proje venv'i)")
-    parser.add_argument("--name", default="LungViewer", help="Uygulama/exe adi")
+    parser.add_argument("--name", default="VOLA", help="Uygulama/exe adi")
     parser.add_argument("--out", default=str(ROOT / "dist"), help="Cikti klasoru")
     parser.add_argument("--cpu", action="store_true",
                         help="CUDA'li torch'u CPU-only surumuyle degistir (GPU'suz makineler icin)")

@@ -20,7 +20,7 @@ import time
 
 # app.py'deki QMainWindow basligi ile AYNI olmali; acilis ekranini ne zaman
 # kapatacagimizi bu pencereyi arayarak anliyoruz.
-WINDOW_TITLE = "Akciğer BT — Otonom Tümör Tespiti ve 3B Görselleştirme"
+WINDOW_TITLE = "VOLA"
 
 # Torch + Qt yuklemesi yavas; bu sureden sonra pencereyi beklemeyi birakiyoruz
 # (acilis ekrani sonsuza kadar ekranda kalmasin).
