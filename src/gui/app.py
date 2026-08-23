@@ -619,10 +619,9 @@ class LungViewerApp(QMainWindow):
 
     def _apply_app_icon(self):
         """Pencere ve görev çubuğu simgesini ayarlar."""
-        for path in (ICON_PATH, LOGO_PATH):
-            if os.path.exists(path):
-                self.setWindowIcon(QIcon(path))
-                return
+        icon = _load_app_icon()
+        if icon is not None:
+            self.setWindowIcon(icon)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1282,6 +1281,13 @@ class LungViewerApp(QMainWindow):
             return
 
         self._last_ct_filepath = filepath   # PDF raporunda hasta/dosya bilgisi için
+
+        # Analiz GPU'yu neredeyse tamamen dolduruyor. 3B görünüm aynı anda
+        # her karede render etmeye devam ederse ekran kartı paylaşılamıyor ve
+        # sistem donuyor -- render'ı analiz boyunca duraklatıyoruz.
+        self._set_viewer_rendering(False)
+        self._release_gpu_memory("analiz öncesi")
+
         self._start_busy("TotalSegmentator çalışıyor, bu birkaç dakika sürebilir...")
 
         self.worker = Worker(self._compute_advanced_scene, filepath)
@@ -1385,6 +1391,7 @@ class LungViewerApp(QMainWindow):
 
     def _on_advanced_scene_done(self, result: dict):
         self._stop_busy()
+        self._set_viewer_rendering(True)
         self._render_combined_scene(result["structures_cfg"], result["mesh_dir"])
 
         # Sahne oluşur oluşmaz .glb'yi de üret ki "3B Görünüm" sekmesi hazır olsun
@@ -1407,6 +1414,8 @@ class LungViewerApp(QMainWindow):
 
     def _on_advanced_scene_error(self, message: str):
         self._stop_busy()
+        self._set_viewer_rendering(True)
+        self._release_gpu_memory("analiz hatası")
         QMessageBox.critical(self, "Hata", f"Detaylı sahne oluşturulurken hata:\n{message}")
 
     def _render_combined_scene(self, structures_cfg, mesh_dir):
@@ -1643,6 +1652,12 @@ class LungViewerApp(QMainWindow):
                "true" if self.clip_flip.isChecked() else "false")
         )
 
+    def _set_viewer_rendering(self, enabled: bool):
+        """3B görünümün render döngüsünü açar/kapatır."""
+        self._run_in_viewer(
+            "setRenderingPaused(%s)" % ("false" if enabled else "true")
+        )
+
     def _run_in_viewer(self, call: str):
         """Three.js görüntüleyicisinde bir yapı kontrolü çalıştırır.
 
@@ -1799,6 +1814,7 @@ class LungViewerApp(QMainWindow):
         if not filepath:
             return
 
+        self._set_viewer_rendering(False)   # GPU'yu analize birak
         self._start_busy("2B kesit analizi yapılıyor...")
 
         self.worker = Worker(predict_with_probability, self.cfg, filepath, self.device, self.model)
@@ -1808,6 +1824,7 @@ class LungViewerApp(QMainWindow):
 
     def _on_slices_done(self, result, filepath):
         self._stop_busy()
+        self._set_viewer_rendering(True)
         self._release_gpu_memory("2B kesit analizi")
         self.slice_image, self.slice_prob, self.slice_spacing, self.model = result
         if hasattr(self, "slice_panels"):
@@ -1820,6 +1837,7 @@ class LungViewerApp(QMainWindow):
 
     def _on_slices_error(self, message: str):
         self._stop_busy()
+        self._set_viewer_rendering(True)
         self._release_gpu_memory("2B kesit analizi (hata)")
         QMessageBox.critical(self, "Hata", f"Kesit analizi sırasında hata:\n{message}")
 
@@ -2256,6 +2274,25 @@ QMenu::item:selected {
 """
 
 
+def _load_app_icon():
+    """Uygulama simgesini yükler.
+
+    .ico içindeki tüm boyutlara ek olarak yüksek çözünürlüklü PNG'yi de
+    ekliyoruz: Windows görev çubuğu ölçeklemeye göre farklı boyut istiyor ve
+    yalnızca .ico verildiğinde bazı DPI ayarlarında bulanık/eksik kalabiliyor.
+    """
+    icon = QIcon()
+    added = False
+    if os.path.exists(ICON_PATH):
+        icon.addFile(ICON_PATH)
+        added = True
+    for path in (os.path.join(ASSETS_DIR, "vola_icon.png"), LOGO_MARK_PATH):
+        if os.path.exists(path):
+            icon.addFile(path)
+            added = True
+    return icon if added else None
+
+
 def main():
     config_path = os.path.join(BASE_DIR, "configs", "config.yaml")
     with open(config_path, encoding="utf-8") as f:
@@ -2266,20 +2303,26 @@ def main():
         if isinstance(value, str) and not os.path.isabs(value):
             cfg["paths"][key] = os.path.join(BASE_DIR, value)
 
+    # Görev çubuğu kimliği QApplication'dan ÖNCE ayarlanmalı. Sonra ayarlanırsa
+    # Windows süreci hâlâ "python.exe" ile aynı grupta sayıp onun simgesini
+    # gösteriyor. Bu çağrı, herhangi bir pencere oluşmadan önce yapılmalı.
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VOLA.LungAnalysis.1")
+        except Exception as error:
+            print(f"AppUserModelID ayarlanamadı: {error}")
+
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setApplicationDisplayName(APP_TITLE)
-    if os.path.exists(ICON_PATH):
-        app.setWindowIcon(QIcon(ICON_PATH))
-    # Gorev cubugunda kendi simgemizin gorunmesi icin: aksi halde Windows
-    # pencereyi "python.exe" ile ayni grupta gosterip onun simgesini kullanir.
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VOLA.LungAnalysis.1")
-        except Exception:
-            pass
+
+    icon = _load_app_icon()
+    if icon is not None:
+        app.setWindowIcon(icon)
+
     app.setStyleSheet(DARK_STYLESHEET)
     window = LungViewerApp(cfg)
     window.show()
