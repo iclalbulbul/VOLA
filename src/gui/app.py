@@ -26,6 +26,15 @@ BASE_DIR = _get_base_dir()
 # Three.js tabanlı 3B görüntüleyici. (Unity WebGL yaklaşımı terk edildi:
 # QtWebEngine 5.15 = Chromium 83 ve Unity 6'nın ürettiği WebAssembly/JS
 # bu motorda çalışmıyor.)
+APP_TITLE = "VOLA"
+APP_SUBTITLE = "AI & 3D Respiratory Simulation"
+
+# Logo ve simgeler. Yoksa uygulama yine çalışır, sadece varsayılan simge kullanılır.
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+LOGO_PATH = os.path.join(ASSETS_DIR, "vola_logo.png")
+LOGO_MARK_PATH = os.path.join(ASSETS_DIR, "vola_mark.png")
+ICON_PATH = os.path.join(ASSETS_DIR, "vola.ico")
+
 VIEWER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "threejs_viewer")
 VIEWER_INDEX = os.path.join(VIEWER_DIR, "index.html")
 
@@ -49,7 +58,7 @@ from src.visualization.mesh_export import export_scene_as_gltf
 from PyQt5.QtCore import QThread, pyqtSignal, QEvent, QPointF, QUrl
 from PyQt5.QtWidgets import QProgressDialog
 from PyQt5.QtCore import QTimer
-from PyQt5.QtGui import QPainter, QColor, QPen, QImage
+from PyQt5.QtGui import QPainter, QColor, QPen, QImage, QIcon, QPixmap
 from PyQt5.QtWidgets import QDialog
 from PyQt5.QtWidgets import QSizePolicy
 from PyQt5.QtWebEngineWidgets import QWebEngineView, QWebEngineSettings
@@ -547,7 +556,8 @@ class LungViewerApp(QMainWindow):
         self.slice_rotation = dict(self.slice_base_rotation)
         self.slice_zoom = {"axial": 1.0, "coronal": 1.0, "sagittal": 1.0}
 
-        self.setWindowTitle("Akciğer BT — Otonom Tümör Tespiti ve 3B Görselleştirme")
+        self.setWindowTitle(APP_TITLE)
+        self._apply_app_icon()
         self.resize(1600, 950)
 
         self._build_ui()
@@ -607,8 +617,48 @@ class LungViewerApp(QMainWindow):
         self._expanded_index = None
         self._expand_return_page = None
 
+    def _apply_app_icon(self):
+        """Pencere ve görev çubuğu simgesini ayarlar."""
+        for path in (ICON_PATH, LOGO_PATH):
+            if os.path.exists(path):
+                self.setWindowIcon(QIcon(path))
+                return
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Başlık çubuğu ancak pencere gerçekten oluşturulduktan sonra
+        # koyulaştırılabilir (winId() bir HWND döndürmeli).
+        if not getattr(self, "_dark_titlebar_done", False):
+            self._dark_titlebar_done = True
+            self._apply_dark_titlebar()
+
+    def _apply_dark_titlebar(self):
+        """Windows'un beyaz başlık çubuğunu koyu temaya çevirir.
+
+        Qt stylesheet'i pencere ÇERÇEVESİNİ boyayamaz -- o Windows'a ait.
+        Koyu arayüzün üstünde parlak beyaz bir şerit kalıyordu. DWM'in
+        immersive dark mode özniteliği bunu düzeltir (Windows 10 1809+ / 11).
+        """
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+
+            hwnd = int(self.winId())
+            enabled = ctypes.c_int(1)
+            # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 1903+ / Win11)
+            # 19 = aynı özniteliğin Win10 1809-1903 arasındaki numarası
+            for attribute in (20, 19):
+                result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attribute, ctypes.byref(enabled), ctypes.sizeof(enabled)
+                )
+                if result == 0:
+                    return
+        except Exception as error:
+            print(f"Koyu başlık çubuğu uygulanamadı: {error}")
+
     def _settings(self):
-        return QSettings("LungViewer", "LungViewer")
+        return QSettings("VOLA", "VOLA")
 
     def _restore_layout(self):
         """Kullanıcının önceki oturumda düzenlediği panel yerleşimini geri yükler.
@@ -641,8 +691,20 @@ class LungViewerApp(QMainWindow):
         bar.setMovable(False)
         bar.setIconSize(QSize(18, 18))
 
-        title = QLabel("  LungViewer  ")
+        # Araç çubuğunda küçük logo
+        if os.path.exists(LOGO_MARK_PATH):
+            mark = QLabel()
+            mark.setPixmap(
+                QPixmap(LOGO_MARK_PATH).scaled(
+                    26, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                )
+            )
+            mark.setContentsMargins(8, 0, 4, 0)
+            bar.addWidget(mark)
+
+        title = QLabel(f"{APP_TITLE}  ")
         title.setObjectName("appTitle")
+        title.setToolTip(APP_SUBTITLE)
         bar.addWidget(title)
         bar.addSeparator()
 
@@ -2187,6 +2249,18 @@ def main():
 
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
+    app.setApplicationName(APP_TITLE)
+    app.setApplicationDisplayName(APP_TITLE)
+    if os.path.exists(ICON_PATH):
+        app.setWindowIcon(QIcon(ICON_PATH))
+    # Gorev cubugunda kendi simgemizin gorunmesi icin: aksi halde Windows
+    # pencereyi "python.exe" ile ayni grupta gosterip onun simgesini kullanir.
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VOLA.LungAnalysis.1")
+        except Exception:
+            pass
     app.setStyleSheet(DARK_STYLESHEET)
     window = LungViewerApp(cfg)
     window.show()
