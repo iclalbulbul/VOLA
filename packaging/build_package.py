@@ -210,18 +210,25 @@ def build_launcher(target: Path, app_name: str) -> None:
     """Kucuk launcher'i exe'ye derler. Agir kutuphane icermedigi icin hizli."""
     work = target.parent / "_launcher_build"
     log("launcher derleniyor (PyInstaller)")
-    result = subprocess.run(
-        [
-            sys.executable, "-m", "PyInstaller",
-            "--onefile", "--noconsole", "--clean",
-            "--name", app_name,
-            "--distpath", str(target),
-            "--workpath", str(work),
-            "--specpath", str(work),
-            str(ROOT / "packaging" / "launcher.py"),
-        ],
-        capture_output=True, text=True,
-    )
+
+    command = [
+        sys.executable, "-m", "PyInstaller",
+        "--onefile", "--noconsole", "--clean",
+        "--name", app_name,
+        "--distpath", str(target),
+        "--workpath", str(work),
+        "--specpath", str(work),
+    ]
+
+    # Açılış ekranı: uygulama 30-60 sn'de açıldığı için kullanıcı bu süre
+    # boyunca bir şey görmezse programın çöktüğünü sanıyor.
+    splash = ROOT / "packaging" / "splash.png"
+    if splash.is_file():
+        command += ["--splash", str(splash)]
+
+    command.append(str(ROOT / "packaging" / "launcher.py"))
+
+    result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         print(result.stdout[-3000:])
         print(result.stderr[-3000:])
