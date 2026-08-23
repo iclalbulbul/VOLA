@@ -46,6 +46,10 @@ MODEL_FILE = Path("outputs") / "checkpoints" / "best_model.pth"
 # Bir onceki surumde bunlar vardi ve torch.testing / numpy.testing gibi
 # GERCEK alt modulleri sildi -> "ModuleNotFoundError: No module named
 # 'torch.testing'". Sadece her yerde guvenle silinebilecekler burada.
+# CPU varyantinda birlikte degistirilmesi gereken paketler: torchvision ve
+# torchaudio, torch'un C++ ABI'sine derlenmis uzantilar iceriyor.
+TORCH_PACKAGES = ("torch", "torchvision", "torchaudio")
+
 PRUNE_NAMES = {"__pycache__"}
 
 # Yalnizca site-packages KOKUNDE silinecekler (alt paketlerde ayni adli
@@ -132,6 +136,28 @@ def build_python_runtime(target: Path, source_venv: Path, cache_dir: Path) -> No
     prune_site_packages(runtime / "Lib" / "site-packages")
 
 
+def verify_torch_stack(target: Path) -> None:
+    """torch/torchvision ikilisinin gercekten uyumlu oldugunu dogrular.
+
+    Surum uyusmazliginda import basarili olur ama derlenmis operatorler
+    kayitli olmaz; hata ancak TotalSegmentator calisirken ortaya cikiyordu.
+    """
+    interpreter = target / "python" / "python.exe"
+    check = (
+        "import torch, torchvision;"
+        "print('torch', torch.__version__, '| torchvision', torchvision.__version__);"
+        "torch.ops.torchvision.nms;"     # ABI uyumsuzsa burada patlar
+        "print('ABI UYUMLU')"
+    )
+    result = subprocess.run([str(interpreter), "-c", check],
+                            capture_output=True, text=True, cwd=str(target))
+    output = (result.stdout + result.stderr).strip()
+    if result.returncode != 0 or "ABI UYUMLU" not in output:
+        print(output[-1500:])
+        raise SystemExit("torch/torchvision surumleri uyumsuz")
+    log("dogrulama: " + " | ".join(output.splitlines()))
+
+
 def swap_torch_cpu(target: Path, cache_dir: Path) -> None:
     """Paketteki CUDA'li torch'u CPU-only surumuyle degistirir.
 
@@ -141,19 +167,27 @@ def swap_torch_cpu(target: Path, cache_dir: Path) -> None:
     kullanir); fark yalnizca GPU'lu makinelerde ortaya cikar.
     """
     site_packages = target / "python" / "Lib" / "site-packages"
-    torch_dir = site_packages / "torch"
 
-    before = dir_size(torch_dir) if torch_dir.is_dir() else 0
-    log(f"CUDA'li torch kaldiriliyor ({human(before)})")
-    shutil.rmtree(torch_dir, ignore_errors=True)
-    for leftover in site_packages.glob("torch-*.dist-info"):
-        shutil.rmtree(leftover, ignore_errors=True)
+    # torchvision/torchaudio, torch'un C++ ABI'sine derlenmis uzantilar icerir.
+    # SADECE torch'u degistirmek "RuntimeError: operator torchvision::nms does
+    # not exist" hatasina yol aciyordu -- ucu de birlikte degistirilmeli.
+    before = sum(dir_size(site_packages / name)
+                 for name in TORCH_PACKAGES if (site_packages / name).is_dir())
+    log(f"CUDA'li torch ailesi kaldiriliyor ({human(before)})")
+    for name in TORCH_PACKAGES:
+        shutil.rmtree(site_packages / name, ignore_errors=True)
+        for leftover in site_packages.glob(f"{name}-*.dist-info"):
+            shutil.rmtree(leftover, ignore_errors=True)
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    log("CPU-only torch indiriliyor (download.pytorch.org/whl/cpu)")
+    # Onceki indirmelerden kalan wheel'ler yanlis surumun secilmesine yol acabilir.
+    for stale in cache_dir.glob("*.whl"):
+        stale.unlink(missing_ok=True)
+
+    log("CPU-only torch/torchvision/torchaudio indiriliyor")
     result = subprocess.run(
         [
-            sys.executable, "-m", "pip", "download", "torch",
+            sys.executable, "-m", "pip", "download", *TORCH_PACKAGES,
             "--index-url", "https://download.pytorch.org/whl/cpu",
             "--no-deps", "--only-binary", ":all:",
             "-d", str(cache_dir),
@@ -163,18 +197,21 @@ def swap_torch_cpu(target: Path, cache_dir: Path) -> None:
     if result.returncode != 0:
         print(result.stdout[-2000:])
         print(result.stderr[-2000:])
-        raise SystemExit("CPU torch indirilemedi")
+        raise SystemExit("CPU torch paketleri indirilemedi")
 
-    wheels = sorted(cache_dir.glob("torch-*.whl"), key=lambda p: p.stat().st_mtime)
-    if not wheels:
-        raise SystemExit("CPU torch wheel bulunamadi")
+    for name in TORCH_PACKAGES:
+        wheels = sorted(cache_dir.glob(f"{name}-[0-9]*.whl"))
+        if not wheels:
+            raise SystemExit(f"CPU wheel bulunamadi: {name}")
+        log(f"aciliyor: {wheels[-1].name}")
+        with zipfile.ZipFile(wheels[-1]) as zf:
+            zf.extractall(site_packages)
 
-    log(f"aciliyor: {wheels[-1].name}")
-    with zipfile.ZipFile(wheels[-1]) as zf:
-        zf.extractall(site_packages)
+    after = sum(dir_size(site_packages / name)
+                for name in TORCH_PACKAGES if (site_packages / name).is_dir())
+    log(f"torch ailesi: {human(before)} -> {human(after)}  (kazanc {human(before - after)})")
 
-    after = dir_size(site_packages / "torch")
-    log(f"torch: {human(before)} -> {human(after)}  (kazanc {human(before - after)})")
+    verify_torch_stack(target)
 
 
 def copy_project(target: Path) -> None:
