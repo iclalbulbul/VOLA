@@ -1290,23 +1290,34 @@ class LungViewerApp(QMainWindow):
         self.worker.start()
 
     @staticmethod
-    def _totalsegmentator_exe() -> str:
-        """TotalSegmentator'un tam yolunu bulur.
+    def _totalsegmentator_command() -> list:
+        """TotalSegmentator'u çalıştıracak komutu döndürür.
 
-        Uygulama `venv\\Scripts\\python.exe -m src.gui.app` ile çalıştırıldığında
-        venv "aktive" edilmediği için venv\\Scripts PATH'e girmez ve düz
-        "TotalSegmentator" çağrısı WinError 2 verir. Bu yüzden önce
-        yorumlayıcının yanındaki klasöre bakıyoruz.
+        MODÜL olarak çağırıyoruz (`python -m totalsegmentator...`) çünkü
+        TotalSegmentator.exe yalnızca venv\\Scripts içinde bulunuyor ve:
+          - venv "aktive" edilmeden çalıştırıldığında PATH'te olmuyor,
+          - dağıtım paketinde Scripts klasörü hiç yok (yalnızca
+            site-packages kopyalanıyor), üstelik pip'in ürettiği bu .exe'ler
+            içlerinde venv'in mutlak yolunu tuttuğu için kopyalansa da
+            taşındıklarında çalışmazlardı.
+        Modül yolu her iki ortamda da çalışır.
         """
+        try:
+            import totalsegmentator  # noqa: F401
+
+            return [sys.executable, "-m", "totalsegmentator.bin.TotalSegmentator"]
+        except ImportError:
+            pass
+
         scripts_dir = os.path.dirname(sys.executable)
         for name in ("TotalSegmentator.exe", "TotalSegmentator"):
             candidate = os.path.join(scripts_dir, name)
             if os.path.exists(candidate):
-                return candidate
+                return [candidate]
 
         found = shutil.which("TotalSegmentator")
         if found:
-            return found
+            return [found]
 
         raise FileNotFoundError(
             "TotalSegmentator bulunamadı.\n"
@@ -1321,12 +1332,20 @@ class LungViewerApp(QMainWindow):
         os.makedirs(totalseg_dir, exist_ok=True)
         os.makedirs(mesh_dir, exist_ok=True)
 
-        totalseg = self._totalsegmentator_exe()
+        totalseg = self._totalsegmentator_command()
         for task in ("total", "lung_vessels"):
-            subprocess.run(
-                [totalseg, "-i", filepath, "-o", totalseg_dir, "-ta", task],
-                check=True
+            # capture_output ŞART: uygulama pythonw ile açıldığında alt sürecin
+            # stdout/stderr'i yoksa çıktı kaybolur ve hata teşhis edilemez.
+            result = subprocess.run(
+                totalseg + ["-i", filepath, "-o", totalseg_dir, "-ta", task],
+                capture_output=True, text=True,
             )
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                raise RuntimeError(
+                    f"TotalSegmentator '{task}' görevinde başarısız oldu "
+                    f"(çıkış kodu {result.returncode}).\n\n{detail[-1500:]}"
+                )
         try:
             structures_cfg, self.model = build_combined_scene(
                 self.cfg, filepath, totalseg_dir, mesh_dir, self.device, self.model
