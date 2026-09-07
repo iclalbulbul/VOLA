@@ -14,6 +14,25 @@ Ekran kartı gerektirmez; hastane, ofis ve dizüstü bilgisayarlar için uygundu
 > ```
 > GPU sürümü segmentasyonu belirgin şekilde hızlandırır (dakikalar / saatler yerine).
 
+## Sistem gereksinimleri
+
+| | Minimum | Önerilen |
+|---|---|---|
+| İşletim sistemi | Windows 10 (64-bit, 1809+) | Windows 11 |
+| **RAM** | **16 GB** | **32 GB** |
+| Disk | 8 GB boş | 20 GB (SSD) |
+| Ekran kartı | WebGL 2.0 (tümleşik yeterli) | NVIDIA 4 GB+ VRAM |
+| Çözünürlük | 1280 × 800 | 1920 × 1080 |
+
+Analiz sırasında ölçülen tepe bellek **13,6 GB**'dır. **8 GB RAM'li
+bilgisayarlarda** sistem diske takas yapar ve analiz çok yavaşlar — kurulumdan
+önce hedef bilgisayarın belleğini kontrol edin.
+
+Süre: NVIDIA ekran kartıyla hasta başına ~4 dakika, ekran kartsız ~10–30 dakika.
+
+> **Yalnızca Windows.** Mac ve Linux paketleri henüz üretilmedi; kaynak kod bu
+> platformlarda çalışır ama paket o platformda üretilmelidir.
+
 ## Kurulum
 
 1. ZIP dosyasını indirin

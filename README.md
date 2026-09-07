@@ -85,6 +85,26 @@ Eğitim veri seti: **Medical Segmentation Decathlon — Task06_Lung**
 
 ---
 
+## Sistem Gereksinimleri
+
+| | Minimum | Önerilen |
+|---|---|---|
+| İşletim sistemi | Windows 10 (64-bit, 1809+) | Windows 11 |
+| İşlemci | 4 çekirdek | 8+ çekirdek |
+| **RAM** | **16 GB** | **32 GB** |
+| Disk | 8 GB | 20 GB (SSD) |
+| Ekran kartı | WebGL 2.0 (tümleşik yeterli) | NVIDIA 4 GB+ VRAM |
+| Çözünürlük | 1280 × 800 | 1920 × 1080 |
+
+Analiz sırasında ölçülen tepe bellek **13,6 GB**'dır (nnU-Net kayan pencere
+çıkarımı). 8 GB RAM'li bilgisayarlarda sistem diske takas yapar ve analiz
+çok yavaşlar. Ekran kartı zorunlu değildir ama süreyi belirler: RTX 4070'te
+bir hasta **~4 dakika**, ekran kartsız **~10–30 dakika** sürer.
+
+Ayrıntılar ve Mac/Linux durumu: **[packaging/SISTEM_GEREKSINIMLERI.md](packaging/SISTEM_GEREKSINIMLERI.md)**
+
+---
+
 ## Kurulum
 
 ### Hazır uygulama (önerilen)
