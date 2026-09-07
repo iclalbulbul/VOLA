@@ -771,6 +771,14 @@ class LungViewerApp(QMainWindow):
         file_layout = QVBoxLayout(file_group)
         file_layout.setSpacing(10)
 
+        self.convert_btn = QPushButton("🔄 DICOM → NIfTI Dönüştür")
+        self.convert_btn.setToolTip(
+            "Hastaneden gelen DICOM serisini uygulamanın kullandığı .nii.gz\n"
+            "formatına çevirir"
+        )
+        self.convert_btn.clicked.connect(self.on_convert_dicom)
+        file_layout.addWidget(self.convert_btn)
+
         self.load_advanced_btn = QPushButton("🫁 Detaylı Sahne Oluştur")
         self.load_advanced_btn.clicked.connect(self.on_load_advanced_scene)
         file_layout.addWidget(self.load_advanced_btn)
@@ -1273,10 +1281,82 @@ class LungViewerApp(QMainWindow):
     # on_load_advanced_scene -> build_combined_scene yapiyor: tumor tahmini
     # + TotalSegmentator yapilarini TEK sahnede uretiyor.
 
-    def on_load_advanced_scene(self):
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "BT Görüntüsü Seç", "", "NIfTI Dosyaları (*.nii.gz *.nii)"
+    def on_convert_dicom(self):
+        """DICOM serisini (veya tek görüntü dosyasını) .nii.gz'ye çevirir."""
+        choice = QMessageBox.question(
+            self, "Kaynak seçin",
+            "Dönüştürülecek görüntü nasıl duruyor?\n\n"
+            "• KLASÖR:  DICOM serisi (çok sayıda .dcm dosyası)\n"
+            "• DOSYA:   tek bir görüntü dosyası (.dcm, .nrrd, .mha ...)",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
         )
+        if choice == QMessageBox.Cancel:
+            return
+
+        if choice == QMessageBox.Yes:
+            source = QFileDialog.getExistingDirectory(self, "DICOM Klasörünü Seç")
+        else:
+            source, _ = QFileDialog.getOpenFileName(
+                self, "Görüntü Dosyasını Seç", "",
+                "Tıbbi Görüntüler (*.dcm *.ima *.nrrd *.nhdr *.mha *.mhd *.nii *.nii.gz);;"
+                "Tüm Dosyalar (*)",
+            )
+        if not source:
+            return
+
+        output_dir = os.path.join(BASE_DIR, "data", "converted")
+        self._start_busy("Görüntü dönüştürülüyor...")
+
+        def work(src, out):
+            from src.io_tools.dicom_import import convert
+
+            return convert(src, out)
+
+        self.worker = Worker(work, source, output_dir)
+        self.worker.finished.connect(self._on_convert_done)
+        self.worker.error.connect(self._on_convert_error)
+        self.worker.start()
+
+    def _on_convert_done(self, paths):
+        self._stop_busy()
+        from src.io_tools.dicom_import import describe
+
+        lines = [f"• {os.path.basename(p)}   ({describe(p)})" for p in paths]
+        folder = os.path.dirname(paths[0])
+
+        message = QMessageBox(self)
+        message.setWindowTitle("Dönüştürme tamamlandı")
+        message.setIcon(QMessageBox.Information)
+        message.setText(f"{len(paths)} görüntü dönüştürüldü:\n\n" + "\n".join(lines))
+        message.setInformativeText(f"Klasör: {folder}\n\nŞimdi analiz edilsin mi?")
+        analyse = message.addButton("Detaylı Sahne Oluştur", QMessageBox.AcceptRole)
+        message.addButton("Kapat", QMessageBox.RejectRole)
+        message.exec_()
+
+        self.status_label.setText(
+            f"{len(paths)} görüntü dönüştürüldü: {os.path.basename(paths[0])}"
+        )
+
+        if message.clickedButton() is analyse:
+            # Birden fazla seri üretildiyse kullanıcı hangisini işleyeceğini seçsin.
+            self.on_load_advanced_scene(preset_path=paths[0] if len(paths) == 1 else None,
+                                        start_dir=folder)
+
+    def _on_convert_error(self, message: str):
+        self._stop_busy()
+        QMessageBox.critical(self, "Dönüştürme hatası", message)
+
+    def on_load_advanced_scene(self, preset_path: str = None, start_dir: str = ""):
+        # preset_path: dönüştürme sonrası doğrudan o dosyayla devam etmek için.
+        # (Qt sinyalleri slotlara bool gönderebildiği için tip kontrolü şart.)
+        if isinstance(preset_path, str) and os.path.exists(preset_path):
+            filepath = preset_path
+        else:
+            filepath, _ = QFileDialog.getOpenFileName(
+                self, "BT Görüntüsü Seç",
+                start_dir if isinstance(start_dir, str) else "",
+                "NIfTI Dosyaları (*.nii.gz *.nii)",
+            )
         if not filepath:
             return
 
