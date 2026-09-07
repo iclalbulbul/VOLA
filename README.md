@@ -87,9 +87,16 @@ Eğitim veri seti: **Medical Segmentation Decathlon — Task06_Lung**
 
 ## Kurulum
 
-### Hazır uygulama
-`packaging/build_package.py` ile üretilen klasördeki `VOLA.exe`'ye çift
-tıklamak yeterlidir; kurulum gerekmez.
+### Hazır uygulama (önerilen)
+
+**[⬇ Son sürümü indir](https://github.com/iclalbulbul/VOLA/releases/latest)**
+— `VOLA-CPU-win64.zip` (~800 MB)
+
+ZIP'i bir klasöre çıkarıp `VOLA-CPU.exe`'ye çift tıklayın. Kurulum,
+Python veya başka bir bağımlılık gerekmez.
+
+> NVIDIA ekran kartınız varsa GPU sürümü belirgin şekilde hızlıdır; sıkıştırılmış
+> hâlde 3.4 GB olduğu için GitHub'a yüklenemiyor, aşağıdaki komutla üretebilirsiniz.
 
 ### Kaynaktan çalıştırma
 
