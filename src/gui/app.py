@@ -1422,9 +1422,16 @@ class LungViewerApp(QMainWindow):
         for task in ("total", "lung_vessels"):
             # capture_output ŞART: uygulama pythonw ile açıldığında alt sürecin
             # stdout/stderr'i yoksa çıktı kaybolur ve hata teşhis edilemez.
+            #
+            # encoding/errors da ŞART: text=True Windows'ta sistem kodlamasını
+            # (Türkçe kurulumda cp1254) kullanıyor ve TotalSegmentator'ın
+            # ilerleme çıktısındaki bazı baytlar çözülemeyip okuma iş parçacığını
+            # UnicodeDecodeError ile düşürüyordu -- yani hatayı göstermek için
+            # eklediğimiz yakalama kendisi hataya yol açıyordu.
             result = subprocess.run(
                 totalseg + ["-i", filepath, "-o", totalseg_dir, "-ta", task],
                 capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
             )
             if result.returncode != 0:
                 detail = (result.stderr or result.stdout or "").strip()

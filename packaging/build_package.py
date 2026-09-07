@@ -150,7 +150,7 @@ def verify_torch_stack(target: Path) -> None:
         "print('ABI UYUMLU')"
     )
     result = subprocess.run([str(interpreter), "-c", check],
-                            capture_output=True, text=True, cwd=str(target))
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(target))
     output = (result.stdout + result.stderr).strip()
     if result.returncode != 0 or "ABI UYUMLU" not in output:
         print(output[-1500:])
@@ -192,7 +192,7 @@ def swap_torch_cpu(target: Path, cache_dir: Path) -> None:
             "--no-deps", "--only-binary", ":all:",
             "-d", str(cache_dir),
         ],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         print(result.stdout[-2000:])
@@ -269,7 +269,7 @@ def build_launcher(target: Path, app_name: str) -> None:
 
     command.append(str(ROOT / "packaging" / "launcher.py"))
 
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         print(result.stdout[-3000:])
         print(result.stderr[-3000:])
