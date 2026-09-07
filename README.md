@@ -1,106 +1,152 @@
-# Akciğer BT — Otonom Tümör Segmentasyonu ve 3B Simülasyon Sistemi
+<div align="center">
+  <img src="assets/vola_logo.png" alt="VOLA" width="320">
 
-## Proje Mimarisi
+  **AI & 3D Respiratory Simulation**
+
+  Akciğer BT görüntülerinden otonom tümör tespiti ve 3B görselleştirme
+</div>
+
+---
+
+## Ne Yapar
+
+VOLA, akciğer bilgisayarlı tomografi görüntülerini alıp:
+
+1. Derin öğrenme ile **tümörü otomatik tespit eder**
+2. Akciğer loblarını, hava yolunu, arter ve venleri **segmente eder**
+3. Hepsini **tek bir etkileşimli 3B sahnede** birleştirir
+4. Tümörün **hacmini, çapını ve bulunduğu lobu ölçer**
+5. Sonuçları **PDF rapor** olarak çıkarır
+
+Kurulum gerektirmeyen bir masaüstü uygulamasıdır.
+
+<div align="center">
+  <img src="packaging/poster_assets/tam_arayuz.png" alt="VOLA arayüzü" width="880">
+</div>
+
+---
+
+## Uçtan Uca Akış
 
 ```
-BT (DICOM/NIfTI)
-      │
-      ▼
-[1] Ön İşleme (src/data/preprocessing.py)
-      │  - HU normalizasyonu, resampling, kırpma
-      ▼
-[2] Çok Yapılı Segmentasyon (src/models/)
-      │  - Akciğer parankimi
-      │  - Hava yolları
-      │  - Damarlar
-      │  - Tümör  ← otonom tespit burada
-      ▼
-[3] Mesh Üretimi (src/visualization/mesh_export.py)
-      │  - Marching Cubes → .stl / .obj / .glb
-      ▼
-[4a] PyVista/VTK render        [4b] Unity import (ileride)
-      (hızlı doğrulama)          (gerçekçi/etkileşimli sunum)
+BT görüntüsü (.nii.gz / DICOM)
+        │
+        ├─► 3B U-Net (eğitilmiş model) ─────────► tümör maskesi
+        │
+        └─► TotalSegmentator ──► 5 akciğer lobu, hava yolu, arter, ven
+                    │
+                    ▼
+        Mesh üretimi (marching cubes + Taubin yumuşatma)
+                    │
+                    ▼
+              tek .glb sahne dosyası
+                    │
+                    ▼
+        Three.js ile etkileşimli 3B görüntüleme (WebGL 2.0)
 ```
 
-## Klasör Yapısı
+Tümör tahmini, MONAI `Invertd` ile orijinal BT koordinat uzayına geri
+çevrilir; böylece diğer yapılarla aynı sahnede doğru hizalı görünür.
 
-```
-lung_ct_project/
-├── configs/
-│   └── config.yaml          # tüm yollar, hiperparametreler
-├── data/
-│   ├── raw/                 # indirilen ham veri (LUNA16, Decathlon, OMÜ) buraya
-│   └── processed/           # ön işlenmiş NIfTI dosyaları
-├── src/
-│   ├── data/
-│   │   ├── preprocessing.py # MONAI transform pipeline
-│   │   └── dataset.py       # Dataset/DataLoader tanımları
-│   ├── models/
-│   │   └── unet3d.py        # 3D U-Net model tanımı (MONAI tabanlı)
-│   ├── training/
-│   │   └── train.py         # eğitim döngüsü
-│   ├── visualization/
-│   │   ├── mesh_export.py   # segmentasyon maskesi → 3B mesh
-│   │   └── scene_render.py  # çoklu-yapı PyVista sahnesi
-│   └── utils/
-│       └── dicom_io.py      # DICOM okuma/anonimleştirme kontrolü
-└── outputs/
-    ├── checkpoints/         # eğitilmiş model ağırlıkları
-    └── meshes/              # dışa aktarılan 3B mesh dosyaları
-```
+---
 
-## Kurulum (VS Code + Windows/Linux, RTX 4070)
+## Özellikler
+
+**3B Görselleştirme**
+- Yarı saydam loblar içinde damar ağacı, hava yolu ve tümör
+- Yapı bazında görünürlük / saydamlık / renk denetimi
+- Kesit düzlemi ile modeli kesip içine bakma
+- Sürüklenebilir, ayrılabilir panel sistemi (düzen kaydedilir)
+
+**Ölçüm ve Raporlama**
+- Tümör hacmi (cm³), en büyük çap (mm), anatomik konum, odak sayısı
+- Kullanıcının seçtiği açılardan görünüm yakalama
+- Otomatik PDF rapor
+
+**Diğer**
+- DICOM → NIfTI dönüştürücü
+- 2B kesit görüntüleme (axial / coronal / sagittal), cetvel ve işaretleme
+- VR desteği (WebXR)
+
+---
+
+## Teknoloji
+
+| Katman | Kullanılan |
+|---|---|
+| Derin öğrenme | PyTorch, MONAI (3B U-Net) |
+| Segmentasyon | TotalSegmentator (nnU-Net tabanlı) |
+| Mesh üretimi | scikit-image (marching cubes), PyVista |
+| 3B render | Three.js r160 (WebGL 2.0) |
+| Arayüz | PyQt5 |
+| Raporlama | Qt PDF motoru |
+
+Eğitim veri seti: **Medical Segmentation Decathlon — Task06_Lung**
+
+---
+
+## Kurulum
+
+### Hazır uygulama
+`packaging/build_package.py` ile üretilen klasördeki `VOLA.exe`'ye çift
+tıklamak yeterlidir; kurulum gerekmez.
+
+### Kaynaktan çalıştırma
 
 ```bash
-# 1) Sanal ortam
 python -m venv venv
-venv\Scripts\activate        # Windows
-# source venv/bin/activate   # Linux/Mac
-
-# 2) Kütüphaneler
+venv\Scripts\activate
 pip install -r requirements.txt
-
-# 3) CUDA kontrolü
-python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+python -m src.gui.app
 ```
 
-RTX 4070 (12 GB VRAM) için `config.yaml` içinde `patch_size: [96, 96, 96]` ve
-`batch_size: 2` ile başlamanızı öneririm — bellek yetmezse patch boyutunu düşürün.
+### Dağıtım paketi üretme
 
-## Veri Kaynakları (henüz veri yokken başlangıç için)
+```bash
+python packaging/build_package.py                        # GPU sürümü
+python packaging/build_package.py --cpu --name VOLA-CPU  # CPU sürümü
+```
 
-| Kaynak | İçerik | Kullanım amacı |
-|---|---|---|
-| [LUNA16](https://luna16.grand-challenge.org/Data/) | 888 BT, nodül konumları + akciğer maskeleri | Akciğer/nodül ön-eğitim |
-| [Medical Segmentation Decathlon — Task06_Lung](http://medicaldecathlon.com/) | 63 hasta, gerçek tümör segmentasyon etiketi | Tümör segmentasyon ön-eğitim (en kritik set, çünkü piksel-seviye tümör maskesi içeriyor) |
-| [LIDC-IDRI (TCIA)](https://www.cancerimagingarchive.net/collection/lidc-idri/) | 1018 BT, 4 radyolog nodül anotasyonu | Daha büyük ölçekli ön-eğitim / doğrulama |
-| OMÜ verisi | Gerçek klinik veri | Fine-tuning (ince ayar) — asıl hedef veri |
+Betik gömülü Python'u indirir, paketleri kopyalar, başlatıcıyı derler ve
+CPU sürümünde torch/torchvision ABI uyumunu otomatik doğrular.
 
-Not: Bu veri setleri büyük boyutlu olduğu için indirmeyi kendi bilgisayarınızda
-(okul/ev interneti ile) yapmanız gerekiyor. `data/raw/` klasörüne indirdikten sonra
-`config.yaml`'daki yolları güncelleyin, kod tarafı hazır.
+---
 
-## Önerilen Çalışma Sırası
+## Önemli Teknik Kararlar
 
-1. `pip install -r requirements.txt` ile ortamı kur, GPU'yu doğrula
-2. Medical Decathlon Task06_Lung'ı indir (63 vaka, göreceli küçük — ~7GB), `data/raw/Task06_Lung/` altına koy
-3. `src/data/preprocessing.py` içindeki transform pipeline'ı küçük bir örnek üzerinde test et
-4. `src/models/unet3d.py` ile modeli kur, `src/training/train.py` ile ilk deneme eğitimini (az epoch) çalıştır
-5. Eğitilen modelin çıktısını `src/visualization/mesh_export.py` ile mesh'e çevir
-6. `src/visualization/scene_render.py` ile PyVista'da görselleştir
-7. OMÜ verisi geldiğinde aynı pipeline'ı fine-tuning için kullan
+**Unity yerine Three.js.** 3B görüntüleme önce Unity 6 WebGL ile denendi ama
+PyQt5 içinde çalıştırılamadı: PyQt5'in açık kaynak sürümü Qt 5.15 ile gelir
+ve **Chromium 83** tabanlıdır; Unity 6'nın ürettiği JavaScript Chromium 85+
+gerektiren operatörler (`||=`, `??=`) kullanır. Daha yeni Qt5 WebEngine
+sürümleri ticari lisanslı olduğu için yükseltmek çözüm değildi. Three.js
+vendor'lanarak eklendi ve uygulama internetsiz çalışıyor.
 
-## PyInstaller Paketleme Notu
+**Saydamlıkta derinlik yazımı.** Yarı saydam loblar derinlik tamponuna
+yazınca içlerindeki damar ve tümör gizleniyordu; saydam materyallerde
+`depthWrite` kapatıldı.
 
-PyInstaller ile oluşturulan `LungViewer` paketinde tümör tahmin modeli
-(`outputs/checkpoints/best_model.pth`) pakete dahil edilir ve bu model için
-internet bağlantısı gerekmez.
+**GPU bellek yönetimi.** 3B U-Net çıkarımı GPU belleğini ayırıyor ve PyTorch
+bunu sürücüye iade etmiyordu; ardından görüntüleyici aynı GPU'dan bellek
+isteyince arayüz kilitleniyordu. Analiz sonrası `empty_cache()` çağrılıyor ve
+analiz sırasında 3B render duraklatılıyor.
 
-`Detaylı Sahne Oluştur` özelliğinin ilk kullanımında TotalSegmentator
-modellerini indirmek için internet bağlantısı gerekir. İndirme birkaç dakika
-sürebilir. Modeller kullanıcının standart önbellek klasörüne
-(`%USERPROFILE%\\.totalsegmentator`) kaydedilir. Sonraki kullanımlarda tekrar
-indirme yapılmaz.
+**Paketleme.** PyInstaller ile tüm bağımlılıkları paketlemek başarısız oldu.
+venv kopyalamak da işe yaramadı: venv standart kütüphaneyi içermiyor, onu
+sistemdeki Python'dan alıyor. Çözüm, gömülü (embeddable) Python'u dağıtıma
+dahil etmek ve PyInstaller ile yalnızca küçük bir başlatıcı derlemek oldu.
 
-PyInstaller `--onedir` çıktısı `dist/LungViewer/` klasörünün tamamıdır; yalnızca
-`LungViewer.exe` dosyasını tek başına taşımayın.
+---
+
+## Bilinen Sınırlar
+
+- CPU sürümünde segmentasyon yavaştır (hasta başına 10–30 dk)
+- İlk çalıştırmada TotalSegmentator model ağırlıklarını indirir (~1–2 GB)
+- VR yalnızca dış tarayıcıda çalışır (Chromium 83 WebXR desteklemiyor)
+- Mac/Linux paketleri henüz üretilmedi (PyInstaller çapraz derleme yapamıyor)
+
+---
+
+## Sorumluluk Notu
+
+Bu uygulama otomatik segmentasyon ve derin öğrenme tabanlı tümör tahmini
+üretir. **Tanısal karar için hekim değerlendirmesi gereklidir.**
