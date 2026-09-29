@@ -1,0 +1,1195 @@
+# VOLA — Sistem Mimarisi ve Teknik Dokümantasyon
+
+> Bu belge projenin tamamını anlatır: veri hattı, model, çıkarım, mesh üretimi,
+> görselleştirme, arayüz, raporlama, paketleme ve yapılan optimizasyonlar.
+> Ölçülen değerler gerçek çalıştırmalardan alınmıştır; tahmin olanlar açıkça
+> belirtilmiştir.
+
+**Kod büyüklüğü:** 3.861 satır Python (24 dosya) + 460 satır JavaScript
+(görüntüleyici) + 1,3 MB vendor'lanmış Three.js
+
+---
+
+## İçindekiler
+
+1. [Sistem mimarisi](#1-sistem-mimarisi)
+2. [Veri katmanı](#2-veri-katmanı)
+3. [Ön işleme hattı](#3-ön-işleme-hattı)
+4. [Model](#4-model)
+5. [Eğitim](#5-eğitim)
+6. [Çıkarım hattı](#6-çıkarım-hattı)
+7. [Organ segmentasyonu (TotalSegmentator)](#7-organ-segmentasyonu-totalsegmentator)
+8. [Sahne birleştirme](#8-sahne-birleştirme)
+9. [Mesh üretimi](#9-mesh-üretimi)
+10. [3B görselleştirme](#10-3b-görselleştirme)
+11. [Masaüstü arayüzü](#11-masaüstü-arayüzü)
+12. [Ölçüm ve raporlama](#12-ölçüm-ve-raporlama)
+13. [Paketleme ve dağıtım](#13-paketleme-ve-dağıtım)
+14. [Optimizasyonlar](#14-optimizasyonlar)
+15. [Çözülen kritik sorunlar](#15-çözülen-kritik-sorunlar)
+16. [Kütüphane envanteri](#16-kütüphane-envanteri)
+17. [Dosya referansı](#17-dosya-referansı)
+
+---
+
+## 1. Sistem mimarisi
+
+VOLA üç ayrı süreçten oluşur. Bu ayrım tesadüfi değil — her biri farklı bir
+teknik kısıttan doğdu (ayrıntılar §15).
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  SÜREÇ 1 — PyQt5 Masaüstü Uygulaması (ana süreç)                    │
+│                                                                      │
+│   ┌────────────┐  ┌─────────────┐  ┌──────────┐  ┌───────────────┐ │
+│   │ İşlemler   │  │  Yapılar    │  │ 2B Kesit │  │ 3B Görünüm    │ │
+│   │ paneli     │  │  paneli     │  │ paneli   │  │ (QWebEngine)  │ │
+│   └────────────┘  └─────────────┘  └──────────┘  └───────┬───────┘ │
+│                                                            │ HTTP    │
+│   ┌──────────────────────────────────────────────┐        │ :8766   │
+│   │ Worker (QThread) — ağır işler burada         │        │         │
+│   │  · 3B U-Net çıkarımı                         │        │         │
+│   │  · mesh üretimi                              │        │         │
+│   │  · DICOM dönüştürme                          │        │         │
+│   └───────────────────┬──────────────────────────┘        │         │
+│                       │ subprocess                         │         │
+│   ┌───────────────────▼──────────┐   ┌────────────────────▼──────┐ │
+│   │ ThreadingTCPServer :8766     │   │  QWebEngineView            │ │
+│   │  /            → viewer       │   │  (Chromium 83)             │ │
+│   │  /model/*.glb → sahne        │   │                            │ │
+│   └──────────────────────────────┘   └────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────┘
+          │ subprocess                              │ yükler
+          ▼                                         ▼
+┌──────────────────────────┐          ┌──────────────────────────────┐
+│ SÜREÇ 2 — TotalSegmentator│          │ SÜREÇ 3 — Three.js (WebGL)  │
+│ (nnU-Net, ayrı Python)    │          │ vendor'lanmış r160           │
+│  · total                  │          │  · GLTFLoader                │
+│  · lung_vessels           │          │  · OrbitControls             │
+└──────────────────────────┘          │  · RoomEnvironment (PMREM)   │
+                                       └──────────────────────────────┘
+```
+
+**Neden üç süreç?**
+
+| Süreç | Ayrı olma sebebi |
+|---|---|
+| TotalSegmentator | Kendi CLI'ı var, kendi model ağırlıklarını yönetiyor; ayrı süreçte çalışması GPU belleğinin süreç bitince işletim sistemine iade edilmesini de sağlıyor |
+| Three.js / WebGL | 3B render için OpenGL bağlamı gerekiyor; QWebEngine bunu kendi süreçlerinde yönetiyor. Ayrıca Qt'nin kendi 3B çözümlerinden bağımsız, taşınabilir bir sahne formatı (.glb) kullanmayı sağlıyor |
+
+**Neden `.glb` üzerinden iletişim?** Python tarafı mesh üretiyor, JavaScript
+tarafı gösteriyor. Aralarındaki sözleşme tek bir dosya: `lung_scene.glb`.
+Bu sayede iki taraf birbirinden tamamen bağımsız geliştirilebiliyor — nitekim
+görüntüleme katmanı Unity'den Three.js'e taşındığında Python tarafında **tek
+satır değişmedi**.
+
+### Veri akışının tamamı
+
+```
+BT görüntüsü (.nii.gz veya DICOM klasörü)
+   │
+   ├─ DICOM ise ──► dicom2nifti / SimpleITK ──► .nii.gz          [io_tools]
+   │
+   ▼
+┌──────────────────────────────────────────────────────────────┐
+│ PARALEL İKİ KOL                                              │
+│                                                               │
+│ KOL A: Tümör tespiti (kendi eğittiğimiz model)               │
+│   LoadImaged → Spacingd(1,1,1.5) → ScaleIntensityRanged      │
+│   → sliding_window_inference(96³) → softmax → argmax          │
+│   → scipy.zoom ile orijinal çözünürlüğe geri                 │
+│                                                               │
+│ KOL B: Organ segmentasyonu (TotalSegmentator)                │
+│   task=total        → 5 akciğer lobu                          │
+│   task=lung_vessels → hava yolu, arter, ven                   │
+└──────────────────────────────────────────────────────────────┘
+   │
+   ▼  combine_full_scene.py — tek etiketli hacimde birleştir (1..9)
+   │
+   ▼  mesh_export.py — her etiket için marching cubes + Taubin
+   │                    → .stl dosyaları
+   ▼  trimesh — PBR materyal ata, alphaMode=BLEND
+   │                    → lung_scene.glb  (tek dosya, ~70 MB)
+   ▼
+HTTP :8766/model/lung_scene.glb
+   │
+   ▼  Three.js GLTFLoader → sahne
+   │
+   ├──► ekranda etkileşimli 3B görünüm
+   ├──► measurements.py — hacim / çap / lob
+   └──► report.py — PDF rapor
+```
+
+---
+
+## 2. Veri katmanı
+
+### Veri seti
+
+**Medical Segmentation Decathlon — Task06_Lung**
+(`http://medicaldecathlon.com`)
+
+- 64 etiketli BT hacmi (`imagesTr` + `labelsTr`)
+- Etiket şeması: `0` = arka plan, `1` = tümör
+- Format: NIfTI (`.nii.gz`), sıkıştırılmış
+- Tipik boyut: 512 × 512 × 250–300 voxel, ~90 MB/hasta
+
+### `src/data/dataset.py`
+
+`imagesTr` ve `labelsTr` klasörlerini dosya adına göre eşleştirip MONAI'nin
+beklediği `{"image": yol, "label": yol}` sözlük listesini üretir.
+
+```python
+train_files, val_files = train_test_split(data_dicts, test_size=0.2, random_state=42)
+```
+
+- **%80 / %20** eğitim-doğrulama ayrımı, `random_state=42` ile tekrarlanabilir
+- Etiketi olmayan görüntüler uyarı verilerek atlanır
+
+**`CacheDataset` kullanımı — bir optimizasyon:**
+
+```python
+train_ds = CacheDataset(data=train_files, transform=train_tf, cache_rate=0.25, num_workers=2)
+```
+
+MONAI'nin `CacheDataset`'i, deterministik dönüşümleri (yükleme, resampling,
+yoğunluk ölçekleme) **bir kez** hesaplayıp bellekte tutar. Rastgele
+dönüşümler (crop, flip, rotate) her epoch'ta yeniden uygulanır.
+
+`cache_rate=0.25` seçimi bilinçli: tüm veri seti önbelleğe alınsa RAM yetmez
+(64 hasta × ~300 MB işlenmiş hacim). Dörtte biri önbellekte, gerisi diskten.
+
+### `src/utils/dicom_io.py` — mahremiyet kontrolü
+
+Gerçek hasta verisi geldiğinde ilk çalıştırılması gereken modül. DICOM
+başlığındaki hassas alanları denetler:
+
+```python
+SENSITIVE_TAGS = ["PatientName", "PatientID", "PatientBirthDate",
+                  "PatientAddress", "PatientTelephoneNumbers", "InstitutionName"]
+```
+
+Bu alanların dolu olması yasal/etik sorun demektir; veri kimliksizleştirilmiş
+teslim alınmalı veya modele verilmeden önce temizlenmelidir.
+
+### `src/io_tools/dicom_import.py` — format dönüştürücü
+
+Hastaneden gelen veri neredeyse her zaman DICOM serisidir (klasör dolusu
+`.dcm`). Çıkarım hattı ise NIfTI bekler.
+
+| Girdi | Kullanılan kütüphane | Neden |
+|---|---|---|
+| Klasör (DICOM serisi) | `dicom2nifti` | Seri gruplama, dilim sıralama ve yönelim düzeltmesini kendisi yapar |
+| Tek dosya (`.dcm`, `.nrrd`, `.mha`) | `SimpleITK` | Çok geniş format desteği |
+
+İki ayrıntı önemliydi:
+
+1. **Geçici klasöre yazıp taşıma.** `dicom2nifti` doğrudan hedef klasöre
+   yazıyor; orada mevcut dosyalar varsa karışıyordu. Artık
+   `tempfile.TemporaryDirectory()` içine yazılıp sonra taşınıyor.
+2. **Dosya adlandırma.** `dicom2nifti` dosyayı DICOM'un *SeriesDescription*
+   etiketinden adlandırır. Bu etiket boşsa `none.nii.gz` gibi anlamsız bir ad
+   üretiyordu — artık kaynak klasör adına düşülüyor.
+
+---
+
+## 3. Ön işleme hattı
+
+`src/data/preprocessing.py` — dört farklı transform zinciri tanımlar. Hepsi
+MONAI'nin sözlük tabanlı (`...d` son ekli) transform'larını kullanır; bunlar
+görüntü ve etiketi **birlikte** dönüştürür, böylece hizalama bozulmaz.
+
+### Eğitim zinciri
+
+```python
+LoadImaged(keys=["image", "label"])
+EnsureChannelFirstd(keys=["image", "label"])
+Spacingd(pixdim=[1.0, 1.0, 1.5], mode=("bilinear", "nearest"))
+ScaleIntensityRanged(a_min=-1000, a_max=400, b_min=0.0, b_max=1.0, clip=True)
+CropForegroundd(source_key="image")
+RandCropByPosNegLabeld(spatial_size=[96,96,96], pos=2, neg=1, num_samples=4)
+RandFlipd(prob=0.5, spatial_axis=0)
+RandRotate90d(prob=0.5, max_k=3)
+ToTensord()
+```
+
+Her adımın gerekçesi:
+
+| Adım | Neden |
+|---|---|
+| `Spacingd` | BT cihazları farklı voxel aralıklarıyla çeker. Model tutarlı bir fiziksel ölçek görmeli. **Görüntü için `bilinear`, etiket için `nearest`** — etikette ara değer üretmek yeni, sahte sınıflar yaratırdı |
+| `ScaleIntensityRanged` | Hounsfield Unit değerleri −1000 (hava) ile +3000 (kemik) arasında. Akciğer penceresi **[−1000, 400]** seçildi: hava, parankim, damar ve tümör bu aralıkta; kemik kırpılıyor. Sinir ağları [0,1] aralığında daha kararlı öğrenir |
+| `CropForegroundd` | BT hacminin kenarları genelde boş hava. Kırpmak hem belleği hem hesabı azaltır |
+| `RandCropByPosNegLabeld` | **Sınıf dengesizliği çözümü.** Tümör, hacmin binde birinden küçük olabilir. Rastgele kırpılsa örneklerin neredeyse tamamı tümörsüz çıkardı. `pos=2, neg=1` → tümör içeren bölgelerden **2 kat** daha sık örnekleme |
+| `RandFlipd` / `RandRotate90d` | Veri artırma. 64 hasta az; model ezberlemesin |
+
+**`patch_size = [96, 96, 96]` seçimi:** Tam hacim (512×512×300) GPU belleğine
+sığmaz. 96³ patch, 8 GB VRAM'e `batch_size=2` ile sığan ve bağlamı koruyan
+bir denge.
+
+### Çıkarım zincirleri — üç ayrı sürüm ve sebepleri
+
+Bu, projenin en ince noktalarından biri:
+
+| Fonksiyon | Fark | Kullanım |
+|---|---|---|
+| `get_val_transforms` | Etiket bekler, rastgelelik yok | Eğitim sırasında doğrulama |
+| `get_inference_transforms` | **Etiket beklemez** | Kullanıcının yüklediği, doğru cevabı olmayan görüntü |
+| `get_inference_transforms_full` | **`CropForegroundd` YOK** | Tam çözünürlüğe geri dönüş |
+
+Üçüncüsünün varlık sebebi kritik: `CropForegroundd` görüntüyü içeriğe bağlı,
+önceden bilinemeyen bir miktarda kırpar. Tahmini orijinal koordinat uzayına
+geri döndürmek için MONAI'nin `Invertd` mekanizması gerekir — ki bu kırılgan
+ve hata ayıklaması zordur.
+
+Kırpmayı kaldırınca **tek değişiklik `Spacingd`'den kaynaklanan ölçek farkı**
+kalıyor. Bu da basit bir oransal yeniden örneklemeyle (`scipy.ndimage.zoom`)
+geri alınabiliyor:
+
+```python
+zoom_factors = [o / p for o, p in zip(orig_shape, prob.shape[1:])]
+full_res_prob = np.stack([zoom(prob[c], zoom_factors, order=1) for c in range(prob.shape[0])])
+```
+
+Bu, **hizalama sorununu tasarımla ortadan kaldıran** bir karardır: tümör
+maskesi TotalSegmentator çıktılarıyla aynı koordinat uzayına, karmaşık bir
+ters dönüşüm zinciri olmadan oturur.
+
+---
+
+## 4. Model
+
+`src/models/unet3d.py`
+
+```python
+UNet(
+    spatial_dims=3,
+    in_channels=1,
+    out_channels=2,
+    channels=[16, 32, 64, 128, 256],
+    strides=[2, 2, 2, 2],
+    num_res_units=2,
+    norm=Norm.INSTANCE,
+)
+```
+
+**Sıfırdan yazmak yerine MONAI'nin `UNet`'i kullanıldı** — literatürdeki
+referans mimariyle birebir uyumlu, test edilmiş ve config üzerinden
+parametrelenebilir.
+
+| Parametre | Değer | Gerekçe |
+|---|---|---|
+| `spatial_dims=3` | 3B | Tümör hacimsel bir yapı; dilim dilim (2B) işlemek z eksenindeki bağlamı kaybettirir |
+| `in_channels=1` | tek kanal | BT tek yoğunluk değeri üretir (MR'daki gibi çok sekanslı değil) |
+| `out_channels=2` | arka plan + tümör | İkili segmentasyon |
+| `channels` | 16→256 | 5 seviyeli encoder; her seviyede kanal 2 katına çıkar, çözünürlük yarılanır |
+| `num_res_units=2` | residual | Artık bağlantılar derin ağda gradyan akışını iyileştirir |
+| **`norm=INSTANCE`** | instance norm | **`batch_size=2` olduğu için.** Batch normalization küçük batch'lerde gürültülü istatistik üretir; instance norm her örneği kendi içinde normalize eder, batch boyutundan bağımsızdır |
+
+`out_channels=2` şu an ikili. `config.yaml` içinde ileride 4 sınıfa (akciğer /
+hava yolu / damar / tümör) çıkarılması için hazırlanmış bir bölüm var, ancak
+o model **eğitilmedi** — organ segmentasyonu TotalSegmentator'a devredildi
+(§7'deki gerekçe).
+
+---
+
+## 5. Eğitim
+
+`src/training/train.py` — `python -m src.training.train`
+
+### Kayıp fonksiyonu
+
+```python
+loss_fn = DiceCELoss(to_onehot_y=True, softmax=True)
+```
+
+**Dice + Cross Entropy birleşimi.** İkisinin birlikte kullanılması standart
+bir seçimdir çünkü tek başlarına eksik kalırlar:
+
+- **Cross Entropy** voxel bazlı doğruluğu ölçer, ama aşırı dengesiz sınıflarda
+  "her şeye arka plan de" diyerek yüksek skor alabilir
+- **Dice** örtüşme oranını ölçer, dengesizliğe dayanıklıdır, ama tek başına
+  gradyan davranışı kararsız olabilir
+
+### Optimizasyon
+
+| Ayar | Değer |
+|---|---|
+| Optimizer | Adam |
+| Öğrenme oranı | 1e-4 |
+| Batch boyutu | 2 |
+| Epoch | 100 |
+| Doğrulama aralığı | 5 epoch |
+
+### Doğrulama — kayan pencere
+
+```python
+val_outputs = sliding_window_inference(val_images, patch_size, sw_batch_size=1, predictor=model)
+```
+
+Eğitim 96³ patch'lerle yapılır ama doğrulama **tüm hacim** üzerinde olmalı.
+`sliding_window_inference` hacmi örtüşen patch'lere böler, her birini modelden
+geçirir ve çıktıları birleştirir.
+
+```python
+dice_metric = DiceMetric(include_background=False, reduction="mean")
+```
+
+`include_background=False` önemli: arka plan hacmin %99'undan fazlasını
+kaplar; dahil edilseydi Dice skoru yanıltıcı biçimde 0,99 civarında çıkardı.
+
+### Checkpoint
+
+Yalnızca **en iyi doğrulama Dice skorunu** veren model kaydedilir
+(`outputs/checkpoints/best_model.pth`, 18,4 MB). Son epoch'un modeli değil —
+aşırı öğrenme (overfitting) durumunda son model en iyisi olmayabilir.
+
+---
+
+## 6. Çıkarım hattı
+
+`src/inference/predict_and_visualize.py` — dört farklı çıkarım fonksiyonu
+içerir, her biri farklı bir tüketici için:
+
+| Fonksiyon | Döndürdüğü | Kullanan |
+|---|---|---|
+| `predict_single_patient` | maske + spacing + görüntü | CLI (geliştirme) |
+| `predict_from_filepath` | maske + spacing + görüntü + model | Genel amaçlı |
+| `predict_with_probability` | **olasılık haritası** (0–1 sürekli) | 2B kesit ısı haritası |
+| `predict_full_resolution` | **orijinal çözünürlükte maske** | 3B sahne birleştirme |
+
+`predict_with_probability` neden ayrı: kesin maske yerine `softmax` çıktısını
+döndürür. Isı haritası çizerken "model burada %60 emin" bilgisi, ikili
+maskeden çok daha zengindir.
+
+### Model yeniden kullanımı — bir optimizasyon
+
+Tüm fonksiyonlar `model=None` parametresi alır ve modeli geri döndürür:
+
+```python
+def predict_from_filepath(cfg, image_path, device, model=None):
+    if model is None:
+        model = build_model(cfg, device)
+        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+    ...
+    return tumor_mask, tuple(spacing), image_np, model
+```
+
+Arayüz bu modeli `self.model` içinde saklar. İkinci hastada model diskten
+yeniden yüklenmez — 18 MB dosya okuma ve GPU'ya taşıma adımı atlanır.
+
+### Son işleme — `postprocess_tumor_mask`
+
+Ham model çıktısı doğrudan kullanılmaz:
+
+```python
+def postprocess_tumor_mask(tumor_mask, lung_mask, min_component_size=20):
+    tumor_mask[~lung_mask] = 0                    # 1) akciğer dışını ele
+    labeled, num = ndimage.label(tumor_mask)      # 2) bağlantılı bileşenler
+    for i, size in enumerate(sizes):
+        if size < min_component_size:
+            tumor_mask[labeled == (i + 1)] = 0    #    küçük gürültüyü ele
+    return tumor_mask
+```
+
+1. **Akciğer dışı eleme** — en büyük kazanç. Model bazen kaburga, karaciğer
+   veya vücut dışında yanlış pozitif üretiyor. Anatomik olarak imkânsız
+   olanları elemek basit ve etkili
+2. **Küçük bileşen eleme** — 20 voxel'den küçük adacıklar gürültüdür
+
+### `lung_context.py` — kaba akciğer maskesi
+
+Gerçek bir akciğer segmentasyon modeli yok; bu modül **yalnızca son işleme ve
+görsel bağlam için** basit görüntü işlemeyle akciğer bölgesi çıkarır:
+
+1. HU eşiği (−500) ile düşük yoğunluklu (havalı) voxelleri seç
+2. Bağlantılı bileşenleri etiketle
+3. **Hacmin 8 köşesine değen bileşenler = vücut dışı hava** → ele
+4. Kalan en büyük 2 bileşen = sol ve sağ akciğer
+5. `binary_fill_holes` ile delikleri doldur
+
+Üçüncü adım işin püf noktası: hem vücut dışındaki hava hem akciğer içindeki
+hava düşük yoğunluklu. İkisini ayırmak için "BT hacminin köşeleri boşluktur"
+varsayımı kullanılıyor.
+
+> Bu maske **tanısal değildir**, kod içinde de böyle belgelenmiştir.
+
+---
+
+## 7. Organ segmentasyonu (TotalSegmentator)
+
+Akciğer lobları, hava yolu, arter ve ven kendi modelimizle değil,
+**TotalSegmentator** ile segmente edilir.
+
+**Neden kendi modelimizi eğitmedik?** Elimizdeki veri setinde (Task06_Lung)
+yalnızca tümör etiketi var — lob/damar etiketi yok. Onları eğitmek için ayrı
+etiketli veri toplamak gerekirdi. TotalSegmentator ise 100'den fazla anatomik
+yapı için önceden eğitilmiş, yayınlanmış ve doğrulanmış bir nnU-Net modelidir.
+
+### Çalıştırma
+
+```python
+totalseg = [sys.executable, "-m", "totalsegmentator.bin.TotalSegmentator"]
+for task in ("total", "lung_vessels"):
+    subprocess.run(totalseg + ["-i", filepath, "-o", totalseg_dir, "-ta", task], ...)
+```
+
+| Görev | Üretilen | Süre (RTX 4070) |
+|---|---|---|
+| `total` | 5 akciğer lobu (+ ~100 organ) | 123 sn |
+| `lung_vessels` | `lung_airways`, `lung_arteries`, `lung_veins` | 77 sn |
+
+**Modül olarak çağrılıyor, `.exe` olarak değil.** Sebebi paketlemeyle ilgili
+ve §15.6'da anlatılıyor.
+
+Model ağırlıkları ilk çalıştırmada indirilir (`~/.totalsegmentator`, **1,6 GB**)
+ve kalıcı olarak saklanır.
+
+---
+
+## 8. Sahne birleştirme
+
+`src/visualization/combine_full_scene.py` — iki koldan gelen maskeleri tek bir
+etiketli hacimde toplar.
+
+```python
+combined = np.zeros(ref_shape, dtype=np.uint8)
+for i, (name, fname) in enumerate(totalseg_files.items(), start=1):
+    mask = nib.load(...).get_fdata().astype(bool)
+    combined[mask] = i          # 1..8
+combined[tumor_mask == 1] = 9   # tümör en son → en üstte
+```
+
+| Etiket | Yapı | Renk (RGB) | Saydamlık |
+|---|---|---|---|
+| 1 | Sol üst lob | (0.85, 0.22, 0.18) | 0.20 |
+| 2 | Sol alt lob | (0.62, 0.28, 0.82) | 0.20 |
+| 3 | Sağ üst lob | (0.26, 0.72, 0.36) | 0.20 |
+| 4 | Sağ orta lob | (0.88, 0.56, 0.14) | 0.20 |
+| 5 | Sağ alt lob | (0.22, 0.52, 0.82) | 0.20 |
+| 6 | Hava yolu | (1.00, 1.00, 1.00) | 0.70 |
+| 7 | Arter | (0.16, 0.38, 0.90) | 0.70 |
+| 8 | Ven | (0.86, 0.11, 0.14) | 0.70 |
+| 9 | **Tümör** | (1.00, 0.00, 0.00) | **1.00** |
+
+**Yazma sırası anlamlıdır:** tümör en son yazılır, böylece bir voxel hem loba
+hem tümöre aitse tümör kazanır. Loblar %20 saydam, damarlar %70, tümör tam
+opak — bu hiyerarşi tümörü görsel olarak öne çıkarır.
+
+Boyut uyuşmazlığı kontrolü var: bir maske referans şekle uymuyorsa atlanır ve
+uyarı verilir (sessizce bozuk sahne üretmek yerine).
+
+---
+
+## 9. Mesh üretimi
+
+`src/visualization/mesh_export.py`
+
+### Voxel → yüzey
+
+```python
+verts, faces, normals, _ = measure.marching_cubes(binary_mask, level=0.5, spacing=spacing)
+```
+
+**Marching Cubes** (scikit-image), 3B ikili maskeden üçgen yüzey çıkarır.
+`spacing` parametresi kritik: voxel indeksleri yerine **milimetre** cinsinden
+koordinat üretir, böylece mesh gerçek fiziksel ölçekte olur ve ölçümler
+(hacim, çap) doğrudan mm cinsinden okunabilir.
+
+### Yumuşatma — iki aşamalı
+
+```python
+mesh = mesh.smooth_taubin(n_iter=60, pass_band=0.05)   # ana yumuşatma
+mesh = mesh.smooth(n_iter=20, relaxation_factor=0.1)   # ince geçiş
+```
+
+**Taubin yumuşatma neden Laplacian yerine?** Klasik Laplacian yumuşatma her
+yinelemede hacmi küçültür (shrinkage). Damar ve hava yolu gibi ince yapılarda
+bu, yapının tamamen kaybolmasına yol açar. Taubin, büzülmeyi telafi eden iki
+aşamalı bir filtredir — hacmi korur.
+
+### glTF dışa aktarımı
+
+```python
+material = trimesh.visual.material.PBRMaterial(
+    baseColorFactor=[r, g, b, opacity],
+    metallicFactor=0.0,
+    roughnessFactor=0.6,
+    alphaMode="BLEND" if opacity < 1.0 else "OPAQUE",
+)
+```
+
+Üç ayrıntı:
+
+1. **Vertex color değil, gerçek PBR materyali.** Vertex renkleri bazı
+   içe aktarıcılarda güvenilir okunmuyor; materyal evrensel olarak doğru
+   render edilir
+2. **`alphaMode="BLEND"` zorunlu.** glTF standardında alfa değeri tek başına
+   yetmez; `alphaMode` `OPAQUE` kalırsa çoğu içe aktarıcı saydamlığı yok sayar
+3. `metallicFactor=0.0`, `roughnessFactor=0.6` — organik doku görünümü
+
+Tüm yapılar `trimesh.Scene` içinde toplanıp **tek bir `.glb`** olarak yazılır
+(~70 MB). Tek dosya olması, HTTP üzerinden tek istekle yüklenmesini sağlar.
+
+---
+
+## 10. 3B görselleştirme
+
+`src/gui/threejs_viewer/index.html` — 460 satır, tek dosya.
+
+### Neden Three.js (ve neden vendor'lanmış)
+
+Ayrıntılı gerekçe §15.1'de. Özet: Unity WebGL, QtWebEngine'in Chromium 83
+motorunda çalışmadı. Three.js r160 projeye **indirilerek** eklendi
+(`vendor/`, 1,3 MB) — CDN kullanılmadı çünkü:
+
+- Chromium 83 **import map desteklemiyor**, CDN'den bare specifier
+  (`from "three"`) çözülemez
+- Uygulamanın **internetsiz** çalışması gerekiyor
+
+Bare specifier'lar indirme sırasında göreli yola çevrildi:
+`from 'three'` → `from '../../three.module.js'`
+
+### Render kurulumu
+
+```javascript
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+```
+
+`setPixelRatio` üst sınırı **2** ile kapatıldı — yüksek DPI ekranlarda
+gereksiz yere 3–4 kat piksel render edilmesini önler.
+
+### Aydınlatma — `RoomEnvironment` + PMREM
+
+```javascript
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+```
+
+PBR materyallerin gerçekçi görünmesi ortam yansıma haritasına (environment map)
+bağlıdır. Harici bir `.hdr` dosyası indirmek yerine Three.js'in
+`RoomEnvironment`'ı prosedürel olarak üretiliyor — **sıfır ek indirme,
+çevrimdışı çalışır**, stüdyo benzeri aydınlatma verir.
+
+Buna ek olarak bir `HemisphereLight` + gölgeli key light + fill light.
+
+### Saydamlıkta derinlik yazımı — kritik ayar
+
+```javascript
+if (m.transparent) {
+    m.depthWrite = false;
+}
+```
+
+Bu tek satır uygulamanın tanısal değerini belirliyor. Yarı saydam loblar
+derinlik tamponuna yazarsa, arkalarındaki damar ve tümör **hiç çizilmez** —
+akciğer içi boş görünür. `depthWrite = false` ile iç yapılar görünür hale
+gelir.
+
+### Kamera kadrajlama
+
+```javascript
+const size = box.getSize(new THREE.Vector3());
+const halfV = size.y / 2;
+const halfH = (size.x / 2) / camera.aspect;
+const distance = (Math.max(halfV, halfH) / Math.tan(fov / 2)) * 1.15 + size.z / 2;
+```
+
+İlk sürüm sınırlayıcı **küre** kullanıyordu; akciğer gibi yassı yapılarda
+küre çok büyük çıkıp modeli gereksiz küçük bırakıyordu. Kutunun gerçek en/boy
+oranına geçilince model çerçeveyi dolduruyor.
+
+### JavaScript ↔ Python köprüsü
+
+Görüntüleyici `window` üzerinde bir API sunar; Python `runJavaScript` ile çağırır:
+
+| Fonksiyon | İş |
+|---|---|
+| `loadScene(url)` | Yeni sahne yükle |
+| `setStructureVisible(name, bool)` | Yapıyı göster/gizle |
+| `setStructureOpacity(name, 0–1)` | Saydamlık |
+| `setStructureColor(name, r, g, b)` | Renk |
+| `setClipPlane(axis, t, flip)` | Kesit düzlemi |
+| `setRenderingPaused(bool)` | Render döngüsünü duraklat |
+| `captureScene()` | PNG data URL döndür |
+| `getStructures()` | Sahnedeki yapı adları |
+
+**Durum saklama.** Yapı ayarları JS tarafında `structureState` sözlüğünde
+tutulur ve **her sahne yüklemesinden sonra yeniden uygulanır**:
+
+```javascript
+function applyStructureState() {
+    for (const name in structureState) { ... }
+}
+```
+
+Bu sayede Python'un çağrı sırası önemsizleşir — kullanıcı sahne yüklenmeden
+önce bir ayar değiştirse bile kaybolmaz.
+
+### Kesit düzlemi
+
+```javascript
+clipPlane.setFromNormalAndCoplanarPoint(normal, point);
+mats[i].clippingPlanes = planes;
+mats[i].side = active ? THREE.DoubleSide : THREE.FrontSide;
+```
+
+Kesme aktifken `DoubleSide` şart — aksi halde kesilen yüzeyin arka yüzleri
+çizilmez ve yapı "boş kabuk" gibi görünür.
+
+### VR (WebXR)
+
+`?vr=1` parametresiyle açıldığında `VRButton` yüklenir. Uygulamanın içinde
+etkinleştirilmez çünkü **Chromium 83'te WebXR API'si yok**.
+
+Ölçek dönüşümü gerekiyordu: model milimetre ölçeğinde (~300 birim), VR'da
+1 birim = 1 metre. Ölçeklenmezse kullanıcı 300 metrelik bir akciğerin içinde
+kalırdı.
+
+```javascript
+currentModel.scale.setScalar(0.7 / maxDim);        // ~70 cm
+currentModel.position.set(-center.x, 1.3 - center.y, -0.8 - center.z);
+```
+
+---
+
+## 11. Masaüstü arayüzü
+
+`src/gui/app.py` — 2.419 satır, projenin en büyük dosyası.
+
+### Sınıf yapısı
+
+| Sınıf | Görev |
+|---|---|
+| `Worker(QThread)` | Ağır işleri arayüzü dondurmadan çalıştırır |
+| `SpinnerWidget` | Dönen yükleme göstergesi (`QPainter` ile çizilir) |
+| `BusyDialog` | Modal bekleme penceresi |
+| `SlicePanel(QFrame)` | Tek bir 2B kesit görünümü (matplotlib tabanlı) |
+| `LungViewerApp(QMainWindow)` | Ana pencere, dock yönetimi, tüm iş akışı |
+
+### Dock paneli mimarisi
+
+Sayfalı yapı (yalnızca bir panel görünür) yerine **`QDockWidget`** kullanılır:
+
+```python
+self.setDockOptions(
+    QMainWindow.AnimatedDocks | QMainWindow.AllowNestedDocks
+    | QMainWindow.AllowTabbedDocks | QMainWindow.GroupedDragging
+)
+```
+
+- Merkez: 3B görünüm (`QWebEngineView`)
+- Sol: İşlemler · Sağ: Yapılar · Alt: 2B Kesitler
+
+Tüm paneller sürüklenebilir, sekmeli yapılabilir, pencereden ayrılabilir.
+Yerleşim `QSettings` ile kaydedilir:
+
+```python
+LAYOUT_VERSION = 5
+if settings.value("layoutVersion", 0, type=int) != self.LAYOUT_VERSION:
+    return  # kayıtlı düzeni yok say
+```
+
+`LAYOUT_VERSION` olmadan, varsayılan yerleşim değiştiğinde kullanıcının
+kayıtlı eski düzeni yeni varsayılanı ezer ve değişiklikler hiç görünmezdi.
+
+### İş parçacığı modeli
+
+```python
+class Worker(QThread):
+    finished = pyqtSignal(object)
+    error = pyqtSignal(str)
+
+    def run(self):
+        try:
+            self.finished.emit(self.fn(*self.args))
+        except Exception as e:
+            self.error.emit(str(e))
+```
+
+**Kural:** Qt nesnelerine yalnızca ana iş parçacığından dokunulur. Worker
+içinde sadece hesaplama yapılır, sonuç sinyalle ana iş parçacığına taşınır.
+
+### 2B kesit paneli
+
+`SlicePanel` — matplotlib `FigureCanvasQTAgg` üzerine kurulu, `eventFilter`
+ile fare olayları yakalanır.
+
+| Özellik | Not |
+|---|---|
+| Üç düzlem | Axial / Coronal / Sagittal |
+| Araçlar | Gezinme, cetvel (mm), işaretleme |
+| Görüntü ayarı | Kontrast, parlaklık, yakınlaştırma, döndürme |
+| Isı haritası | `predict_with_probability` çıktısı bindirme |
+
+**Coronal 180° düzeltmesi:** ham NIfTI eksen sırası nedeniyle coronal görünüm
+doğal olarak ters geliyordu. Her seferinde elle düzeltmek yerine sabit bir
+taban düzeltmesi tanımlandı:
+
+```python
+self.slice_base_rotation = {"axial": 0, "coronal": 180, "sagittal": 0}
+```
+
+Kullanıcının döndürme tuşu bu sabitin **üzerine** ekler, sıfırlamaz.
+
+### Yerel HTTP sunucusu
+
+```python
+class ThreadedViewerServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+```
+
+İki route:
+- `/` → `threejs_viewer/` klasörü
+- `/model/<ad>` → `outputs/unity_export/` (yalnızca dosya adı; klasör dışına
+  çıkış engelli)
+
+`Cache-Control: no-store` — sahne yeniden üretildiğinde tarayıcı eski `.glb`'yi
+göstermesin.
+
+**`ThreadingTCPServer` zorunlu** (§15.3).
+
+---
+
+## 12. Ölçüm ve raporlama
+
+### `src/analysis/measurements.py`
+
+Üretilmiş `.stl` dosyalarından okur; segmentasyona hiç dokunmaz.
+
+| Ölçüm | Yöntem |
+|---|---|
+| Hacim | `abs(mesh.volume)` — tüm gerçek odakların toplamı |
+| En büyük çap | En büyük odağın convex hull'u üzerinde en uzak iki nokta |
+| Konum | Tümör merkezinin hangi lobun sınırlayıcı kutusunda olduğu |
+| Odak sayısı | Gürültü elendikten sonra kalan ayrık kütle sayısı |
+
+Üç ince nokta:
+
+1. **`abs()` şart.** `marching_cubes` yüzey normallerini ters üretiyor;
+   `trimesh` hacmi **negatif** döndürüp `is_volume = False` diyor. Mutlak
+   değer alınmazsa hacim 0 çıkıyordu
+2. **Çap en büyük odaktan ölçülür.** Tüm mesh üzerinden ölçülünce iki ayrı
+   odak arasındaki mesafe "tümör çapı" sanılıyordu (311 mm gibi anlamsız
+   değerler)
+3. **Convex hull optimizasyonu.** En uzak iki noktayı bulmak O(n²); binlerce
+   vertex'te donar. En uzak nokta çifti her zaman convex hull üzerindedir —
+   önce hull alınır, sonra tam arama yapılır
+
+**Lob tespiti** `trimesh.contains()` kullanmaz; o `rtree` paketini gerektiriyor
+ve kurulu değil. Yeni bağımlılık eklemek yerine sınırlayıcı kutu + merkez
+mesafesi kullanılıyor (loblar dışbükeye yakın olduğu için pratikte yeterli).
+
+### `src/analysis/report.py`
+
+**Qt'nin kendi PDF motoru** (`QPdfWriter` + `QTextDocument`) — `reportlab`
+gibi ek bağımlılık yok. PyQt5 zaten pakette olduğu için dağıtım boyutuna
+sıfır ek yük.
+
+Rapor HTML olarak kurulup tek çağrıyla PDF'e basılır. Yakalanan 3B görüntüler
+`QTextDocument`'a kaynak olarak eklenir:
+
+```python
+document.addResource(QTextDocument.ImageResource, QUrl(f"scene{index}"), image)
+```
+
+İki düzen tuzağı çözüldü: `<img>` satır içi akınca bir sonraki başlığın üstüne
+biniyordu (`<p>` bloğuna alındı); `QTextDocument` tablo hücrelerinde yüzde
+genişlik uygulamıyor (sabit piksel verildi).
+
+### Görüntü yakalama
+
+```javascript
+window.captureScene = function () {
+  renderer.render(scene, camera);
+  return renderer.domElement.toDataURL('image/png');
+};
+```
+
+`QWebEngineView.grab()` **kullanılmıyor** — WebGL içeriğinde boş/siyah
+dönebiliyor. Doğrudan canvas'tan alınıyor; ayrıca tam çözünürlük veriyor
+(2051 × 1167, panel boyutundan bağımsız).
+
+`renderer.render()` hemen öncesinde çağrılmalı: `preserveDrawingBuffer`
+varsayılan olarak kapalı, çizim tamponu aynı kare içinde okunmazsa
+temizlenmiş oluyor ve boş PNG çıkıyor.
+
+---
+
+## 13. Paketleme ve dağıtım
+
+`packaging/build_package.py`
+
+### Mimari
+
+```
+VOLA/
+├── VOLA.exe              ← PyInstaller ile derlenmiş KÜÇÜK başlatıcı (8,5 MB)
+├── python/               ← gömülü (embeddable) Python 3.11.9 + tüm paketler
+│   ├── python.exe, pythonw.exe
+│   ├── python311._pth    ← arama yolunu belirler
+│   └── Lib/site-packages/
+├── src/ configs/ assets/
+└── outputs/checkpoints/best_model.pth
+```
+
+**Başlatıcı** (`packaging/launcher.py`) yanındaki `python/pythonw.exe`'yi
+çalıştırır:
+
+```python
+process = subprocess.Popen([interpreter, "-m", "src.gui.app"], cwd=root,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+```
+
+`._pth` dosyası gömülü Python'un arama yolunu belirler:
+
+```
+python311.zip
+.
+Lib\site-packages
+..                 ← uygulama kökü; "-m src.gui.app" bunun sayesinde bulunur
+import site        ← paketlerin .pth dosyaları işlensin (torch, numpy için şart)
+```
+
+### CPU / GPU varyantları
+
+| Paket | Boyut (açık) | ZIP |
+|---|---|---|
+| GPU (CUDA) | 6,9 GB | 3,4 GB |
+| **CPU-only** | **3,0 GB** | **819 MB** |
+
+`--cpu` bayrağı torch ailesini CPU sürümüyle değiştirir ve **ABI uyumunu
+doğrular**:
+
+```python
+"torch.ops.torchvision.nms;"     # ABI uyumsuzsa burada patlar
+```
+
+Bu doğrulama adımı, §15.5'teki hatanın tekrarlanmaması için eklendi.
+
+---
+
+## 14. Optimizasyonlar
+
+Bu bölümdeki değerlerin tamamı **ölçülmüştür**.
+
+### 14.1 GPU bellek yönetimi
+
+**Sorun:** Analiz sonrası arayüz kilitleniyor, ekran kartı resetlenince
+düzeliyordu.
+
+**Ölçüm (RTX 4070 Laptop, 8 GB):**
+
+```
+Çıkarım sırasında   → ayrılmış 648 MB | rezerve 648 MB
+Tensörler silindi   → ayrılmış   0 MB | rezerve 648 MB   ← düşmüyor
+empty_cache sonrası → ayrılmış   0 MB | rezerve   0 MB
+```
+
+PyTorch'un caching allocator'ı belleği sürücüye iade etmiyor. Ardından
+Three.js aynı GPU'dan bellek isteyince yer kalmıyordu.
+
+**Çözüm — iki yönlü:**
+
+```python
+def _release_gpu_memory(self, context=""):
+    gc.collect()
+    torch.cuda.empty_cache()
+    torch.cuda.ipc_collect()
+```
+
+Analiz bitince (`try/finally` ile hata durumunda da) çağrılır. **Ve analiz
+sırasında 3B render duraklatılır** — iki ağır iş aynı ekran kartını
+paylaşamıyordu:
+
+```javascript
+window.setRenderingPaused = function (paused) {
+  renderer.setAnimationLoop(paused ? null : renderLoop);
+};
+```
+
+Gerçek çıktı: `GPU belleği serbest bırakıldı (2B kesit analizi): 1044 MB → 26 MB`
+
+### 14.2 Model yeniden kullanımı
+
+Model `self.model` içinde saklanır; ikinci hastada diskten yüklenmez.
+18 MB okuma + GPU'ya taşıma adımı atlanır.
+
+### 14.3 CacheDataset
+
+Deterministik dönüşümler bir kez hesaplanır (`cache_rate=0.25`). Her epoch'ta
+yeniden resampling yapılmaz.
+
+### 14.4 Taubin yumuşatma
+
+Laplacian yerine Taubin: hacim kaybı olmadan pürüzsüz yüzey. İnce damarlar
+kaybolmuyor.
+
+### 14.5 Convex hull ile çap ölçümü
+
+O(n²) tam arama yerine önce convex hull. Binlerce vertex'te donmayı önler.
+
+### 14.6 Tembel yükleme (lazy loading)
+
+3B görüntüleyici uygulama açılışında değil, ilk gerekli olduğunda yüklenir.
+69 MB'lık `.glb` gereksiz yere indirilmez.
+
+### 14.7 Pixel ratio sınırı
+
+`Math.min(window.devicePixelRatio, 2)` — yüksek DPI ekranlarda 3–4 kat fazla
+piksel render edilmesini önler.
+
+### 14.8 GPU kaynak temizliği (Three.js)
+
+Sahne yenilenirken geometri, materyal, **materyal dokuları** ve
+`renderer.renderLists` tek tek bırakılır. Yeni hasta yüklendikçe GPU belleği
+birikmez.
+
+### 14.9 Paket boyutu
+
+| Adım | Kazanç |
+|---|---|
+| CPU-only torch ailesi | 6,9 GB → 3,0 GB |
+| ZIP sıkıştırma | 3,0 GB → **819 MB** |
+
+### 14.10 Ölçülen uçtan uca başarım
+
+| Ölçüm | Değer | Koşul |
+|---|---|---|
+| Toplam analiz süresi | **248 sn** | RTX 4070 Laptop, 512×512×288 |
+| ├ TotalSegmentator `total` | 123 sn | |
+| ├ TotalSegmentator `lung_vessels` | 77 sn | |
+| └ Tümör tahmini + mesh | 47 sn | |
+| **Tepe RAM** | **13,64 GB** | süreç ağacı toplamı |
+| **Tepe VRAM** | **1,33 GB** | |
+| Uygulama açılışı | 10–14 sn | paketlenmiş sürüm |
+| Boş uygulama belleği | 1,3 GB | |
+| Minimum pencere | 1122 × 702 px | |
+
+---
+
+## 15. Çözülen kritik sorunlar
+
+### 15.1 Unity WebGL çalışmadı → Three.js
+
+3B görüntüleme önce Unity 6 WebGL ile yapıldı, PyQt5 içine gömülmeye çalışıldı
+ve **bir hafta boyunca çalıştırılamadı**.
+
+**Kök neden:** PyQt5'in açık kaynak sürümü Qt 5.15.2 ile gelir = **Chromium 83**.
+Unity 6'nın ürettiği JavaScript, Chromium 85+ gerektiren mantıksal atama
+operatörleri (`||=`, `??=`) kullanıyor. Daha yeni Qt5 WebEngine sürümleri
+ticari lisanslı, yani PyQt5'i yükseltmek çözüm değildi.
+
+**Ölçülen Chromium 83 kısıtları** (tahmin değil, çalıştırılarak test edildi):
+
+| Özellik | Durum |
+|---|---|
+| import map | ❌ |
+| `??=` / `\|\|=` | ❌ SyntaxError |
+| `Array.at()` | ❌ |
+| `String.replaceAll()` | ❌ |
+| top-level `await` | ❌ |
+| WebXR | ❌ |
+| ES modules, `?.`, `??`, WebGL 2.0 | ✅ |
+
+Three.js'e geçildi ve **ilk denemede çalıştı**.
+
+### 15.2 `QWebEngineView.load()` sessizce düşüyor
+
+`__init__` içinden çağrıldığında, Qt olay döngüsü henüz başlamadığı için istek
+sessizce düşüyor (`loadFinished=False`, url boş) — panel bomboş kalıyordu.
+
+Çözüm: yükleme `QTimer.singleShot(0, ...)` ile ertelenir.
+
+### 15.3 Tek iş parçacıklı HTTP sunucusu kilitleniyor
+
+`socketserver.TCPServer` tek iş parçacıklıdır. Tarayıcı ES module'leri ve
+`.glb`'yi **paralel** bağlantılarla çekiyor; istekler kuyruğa girip zaman
+aşımına uğruyor ve sayfa boş kalıyordu (`ConnectionAbortedError`).
+
+Çözüm: `ThreadingTCPServer`.
+
+### 15.4 Paketlemede `torch.testing` silindi
+
+İlk paketleme betiğinde temizlik listesine `test`/`testing` konmuştu. Bunlar
+`torch.testing` ve `numpy.testing` gibi **gerçek alt modülleri** sildi; paket
+`ModuleNotFoundError` verdi.
+
+Liste yalnızca `__pycache__` ve kök seviyedeki `pip`/`wheel`/`PyInstaller` ile
+sınırlandı.
+
+### 15.5 torchvision ABI uyumsuzluğu
+
+CPU varyantı yapılırken **yalnızca torch** değiştiriliyordu. `torchvision` ve
+`torchaudio`, torch'un C++ ABI'sine derlenmiş uzantılar içerir:
+
+```
+torch       2.13.0+cpu   ✅
+torchvision 0.26.0+cu128 ❌
+```
+
+Sonuç: `RuntimeError: operator torchvision::nms does not exist`. Sinsi tarafı
+**import başarılı oluyordu** — hata ancak çalışma anında ortaya çıkıyordu.
+
+Çözüm: üçü birlikte değiştiriliyor **ve** paketleme sonunda ABI uyumu
+doğrulanıyor (uyumsuzsa build durur).
+
+### 15.6 Pakette TotalSegmentator bulunamıyor
+
+`TotalSegmentator.exe` yalnızca `venv/Scripts` içinde. Paketleme yalnızca
+`Lib/site-packages` kopyalıyor.
+
+Kopyalamak da çözüm değildi: pip'in ürettiği bu `.exe` sarmalayıcılar içinde
+venv'in **mutlak yolu** gömülü — taşındıklarında çalışmazlar.
+
+Çözüm: modül olarak çağrılıyor
+(`python -m totalsegmentator.bin.TotalSegmentator`).
+
+### 15.7 Alt süreç çıktısı Türkçe Windows'ta kayboluyor
+
+`subprocess.run(..., text=True)` Windows'ta **sistem kodlamasını** kullanır
+(Türkçe kurulumda cp1254). TotalSegmentator'ın çıktısındaki bazı baytlar
+(0x8e) çözülemeyip okuma iş parçacığını `UnicodeDecodeError` ile düşürüyordu.
+
+**Ölçüldü:** eski davranışta `result.stdout` → `None`. Yani TotalSegmentator
+gerçekten başarısız olsaydı kullanıcı "çıkış kodu 1" görüp **hiçbir detay
+göremeyecekti** — hatayı göstermek için eklenen yakalama tam da hata anında
+işe yaramıyordu.
+
+Çözüm: `encoding="utf-8", errors="replace"`.
+
+### 15.8 Beyaz başlık çubuğu
+
+Qt stylesheet pencere **çerçevesini** boyayamaz; orası Windows'a aittir. Koyu
+arayüzün üstünde parlak beyaz bir bant kalıyordu.
+
+Çözüm: DWM'in immersive dark mode özniteliği (`DwmSetWindowAttribute`,
+attribute 20 / 19).
+
+### 15.9 Görev çubuğu simgesi
+
+`SetCurrentProcessExplicitAppUserModelID` **QApplication'dan sonra**
+çağrılıyordu; Windows süreci hâlâ `python.exe` ile aynı grupta sayıp onun
+simgesini gösteriyordu. En başa alındı.
+
+Ayrıca simge küçük boyutlarda okunmuyordu (logo ince çizgilerden oluşuyor) —
+koyu yuvarlatılmış zemin eklendi ve alfa kanalı `MaxFilter` ile genişletilerek
+çizgiler kalınlaştırıldı.
+
+### 15.10 ZIP'te ters slash
+
+.NET'in `CreateFromDirectory`'si Windows'ta yol ayracı olarak **ters slash**
+yazıyor. ZIP standardı düz slash ister; böyle arşivler 7-Zip, WinRAR ve
+Mac/Linux araçlarında klasör yapısını kaybedip tek dizine yığılabiliyor.
+
+Arşivleyici düz slash üretecek şekilde elle yazıldı.
+
+---
+
+## 16. Kütüphane envanteri
+
+### Derin öğrenme ve tıbbi görüntüleme
+
+| Kütüphane | Kullanım |
+|---|---|
+| **PyTorch** | Ağ tanımı, eğitim, çıkarım |
+| **MONAI** | Tıbbi görüntüleme transform'ları, `UNet`, `DiceCELoss`, `DiceMetric`, `sliding_window_inference`, `CacheDataset` |
+| **TotalSegmentator** | Önceden eğitilmiş nnU-Net; lob, hava yolu, damar segmentasyonu |
+| **nnU-Net v2** | TotalSegmentator'ın altyapısı |
+
+### Görüntü G/Ç ve işleme
+
+| Kütüphane | Kullanım |
+|---|---|
+| **nibabel** | NIfTI okuma/yazma, voxel aralığı |
+| **SimpleITK** | Geniş format desteği (DICOM, NRRD, MHA) |
+| **pydicom** | DICOM başlık okuma, mahremiyet denetimi |
+| **dicom2nifti** | DICOM serisi → NIfTI |
+| **scikit-image** | `marching_cubes` |
+| **SciPy** | `ndimage.label`, `binary_fill_holes`, `zoom`, `ConvexHull` |
+| **NumPy** | Dizi işlemleri |
+
+### 3B ve mesh
+
+| Kütüphane | Kullanım |
+|---|---|
+| **PyVista / VTK** | `PolyData`, Taubin + Laplacian yumuşatma, STL yazma |
+| **trimesh** | glTF/GLB dışa aktarım, PBR materyal, hacim ve convex hull |
+| **Three.js r160** | WebGL 2.0 render (vendor'lanmış) |
+
+### Arayüz ve raporlama
+
+| Kütüphane | Kullanım |
+|---|---|
+| **PyQt5** | Masaüstü arayüzü, dock panelleri, `QSettings` |
+| **PyQtWebEngine** | Gömülü Chromium (3B görünüm) |
+| **matplotlib** | 2B kesit görüntüleme |
+| **Pillow** | A3 poster üretimi, logo/simge işleme |
+
+### Araçlar
+
+| Kütüphane | Kullanım |
+|---|---|
+| **PyYAML** | `config.yaml` |
+| **scikit-learn** | `train_test_split` |
+| **tqdm** | Eğitim ilerleme çubuğu |
+| **TensorBoard** | Deney takibi |
+| **PyInstaller** | Yalnızca küçük başlatıcı |
+
+---
+
+## 17. Dosya referansı
+
+```
+src/
+├── data/
+│   ├── dataset.py              62   MSD veri eşleştirme, CacheDataset, %80/20 ayrım
+│   └── preprocessing.py       121   4 transform zinciri (eğitim/doğrulama/çıkarım×2)
+├── models/
+│   └── unet3d.py               51   MONAI UNet yapılandırması
+├── training/
+│   └── train.py               105   Eğitim döngüsü, DiceCELoss, en iyi checkpoint
+├── inference/
+│   └── predict_and_visualize.py 232 4 çıkarım fonksiyonu + son işleme
+├── visualization/
+│   ├── combine_full_scene.py   60   Tümör + TotalSegmentator birleştirme
+│   ├── mesh_export.py         105   Marching cubes, Taubin, glTF dışa aktarım
+│   ├── lung_context.py         70   Kaba akciğer maskesi (görsel bağlam)
+│   ├── vessel_integration.py   92   Damar mesh'leri, kalp çıkarma
+│   └── scene_render.py         55   PyVista sahne (CLI)
+├── analysis/
+│   ├── measurements.py        152   Hacim, çap, lob, odak sayısı
+│   └── report.py              142   Qt PDF motoruyla rapor
+├── io_tools/
+│   └── dicom_import.py        130   DICOM/NRRD/MHA → NIfTI
+├── utils/
+│   └── dicom_io.py             58   Mahremiyet denetimi
+└── gui/
+    ├── app.py                2419   Ana uygulama, dock mimarisi, HTTP sunucusu
+    └── threejs_viewer/
+        ├── index.html         460   Three.js sahnesi + JS API
+        └── vendor/                  three.js r160 (1,3 MB)
+
+packaging/
+├── build_package.py               Windows dağıtım paketi
+├── launcher.py                    Küçük başlatıcı (PyInstaller)
+├── install_unix.sh                macOS/Linux kurulum (TEST EDİLMEDİ)
+├── build_poster.py                A3 kullanma kılavuzu
+├── SISTEM_GEREKSINIMLERI.md
+└── MAC_LINUX_KURULUM.md
+
+configs/config.yaml                Tüm parametreler
+outputs/checkpoints/best_model.pth Eğitilmiş model (18,4 MB)
+```
+
+---
+
+## Sorumluluk notu
+
+Bu sistem otomatik segmentasyon ve derin öğrenme tabanlı tümör tahmini üretir.
+Üretilen ölçümler ve görselleştirmeler **tanı aracı değildir**; hekim
+değerlendirmesi gereklidir.

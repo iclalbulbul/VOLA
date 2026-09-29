@@ -139,6 +139,16 @@ CPU sürümünde torch/torchvision ABI uyumunu otomatik doğrular.
 
 ---
 
+## Teknik Dokümantasyon
+
+Sistemin tamamı — veri hattı, model, çıkarım, mesh üretimi, görselleştirme,
+arayüz, paketleme, optimizasyonlar ve çözülen sorunlar — ayrıntılı olarak
+belgelenmiştir:
+
+**[📐 docs/MIMARI.md](docs/MIMARI.md)**
+
+---
+
 ## Önemli Teknik Kararlar
 
 **Unity yerine Three.js.** 3B görüntüleme önce Unity 6 WebGL ile denendi ama
