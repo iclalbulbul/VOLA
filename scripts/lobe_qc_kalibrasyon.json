@@ -1,0 +1,501 @@
+[
+  {
+    "hasta": "lung_010",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4292894685438078,
+    "loblar": [
+      {
+        "etiket": "Sol üst lob",
+        "sapma": -0.3964688282791098,
+        "oran": 0.1418298253544092
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": -0.3362091705027432,
+        "oran": 0.056422220507266835
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.03245590750774477,
+        "oran": 0.20649118150154896
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": 0.22323252421020687,
+        "oran": 0.2874596431893986
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": 0.25631481407092394,
+        "oran": 0.30779712944737636
+      }
+    ]
+  },
+  {
+    "hasta": "lung_014",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.49909263107340174,
+    "loblar": [
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.36903798588950865,
+        "oran": 0.15458569345707038
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.02495459202632438,
+        "oran": 0.24086432912618622
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.060846528150399086,
+        "oran": 0.09017195489278393
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": 0.0988438380732576,
+        "oran": 0.2582283019472155
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.2807486028837197,
+        "oran": 0.25614972057674396
+      }
+    ]
+  },
+  {
+    "hasta": "lung_015",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4624698842190941,
+    "loblar": [
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.1552697240674314,
+        "oran": 0.1985116148441536
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.14066897320071425,
+        "oran": 0.210536101565825
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.12322667819123596,
+        "oran": 0.26395826937494044
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.14299542093939618,
+        "oran": 0.22859908418787925
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.15758741208472635,
+        "oran": 0.09839493002720175
+      }
+    ]
+  },
+  {
+    "hasta": "lung_016",
+    "hata": false,
+    "uyari_sayisi": 2,
+    "supheli_loblar": [
+      [
+        "Sağ orta lob",
+        53
+      ]
+    ],
+    "sol_oran": 0.43538943400129965,
+    "loblar": [
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.21176700445637894,
+        "oran": 0.18523475395275094
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.08441331854999552,
+        "oran": 0.2243187369552511
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.049600865197163974,
+        "oran": 0.2099201730394328
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.06448800020659044,
+        "oran": 0.25015468004854874
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.5337841882825461,
+        "oran": 0.13037165600401643
+      }
+    ]
+  },
+  {
+    "hasta": "lung_018",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4846088514952911,
+    "loblar": [
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.11308050233345124,
+        "oran": 0.21729527692830444
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": -0.030444855680100275,
+        "oran": 0.19391102886397996
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.02990363781264966,
+        "oran": 0.22797264511402732
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.09206896332452677,
+        "oran": 0.2566362063812638
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.22570403191087665,
+        "oran": 0.10418484271242452
+      }
+    ]
+  },
+  {
+    "hasta": "lung_020",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.45658867645020684,
+    "loblar": [
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": -0.17009211421207746,
+        "oran": 0.16598157715758452
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": -0.1051749282851258,
+        "oran": 0.21028389185299542
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": 0.04810546637111259,
+        "oran": 0.24630478459721145
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": 0.13899328878797512,
+        "oran": 0.2790533557530539
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.15736930163711513,
+        "oran": 0.09837639063915479
+      }
+    ]
+  },
+  {
+    "hasta": "lung_022",
+    "hata": false,
+    "uyari_sayisi": 4,
+    "supheli_loblar": [
+      [
+        "Sağ alt lob",
+        -52
+      ],
+      [
+        "Sağ üst lob",
+        43
+      ],
+      [
+        "Sağ orta lob",
+        64
+      ]
+    ],
+    "sol_oran": 0.457293361935098,
+    "loblar": [
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.5214849762610599,
+        "oran": 0.1172361808160403
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.24309043994951376,
+        "oran": 0.17787374661186425
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.18901963967333532,
+        "oran": 0.2794196153232338
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.4297664845521179,
+        "oran": 0.2859532969104236
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.6413783569228025,
+        "oran": 0.13951716033843822
+      }
+    ]
+  },
+  {
+    "hasta": "lung_023",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4725700201644535,
+    "loblar": [
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.17327184592567046,
+        "oran": 0.20254839774821073
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.12252703662728165,
+        "oran": 0.2062061463925888
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.1182648643630202,
+        "oran": 0.22365297287260405
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.1334632926462331,
+        "oran": 0.26636387377186477
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.19092481429095884,
+        "oran": 0.10122860921473151
+      }
+    ]
+  },
+  {
+    "hasta": "lung_025",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.47836315281290237,
+    "loblar": [
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.07589333630805749,
+        "oran": 0.2264061326045259
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": -0.032662889780932236,
+        "oran": 0.2273242209014809
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.023843426195091222,
+        "oran": 0.20476868523901826
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.06425916874768789,
+        "oran": 0.09046202934355348
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": 0.06825077409115521,
+        "oran": 0.25103893191142146
+      }
+    ]
+  },
+  {
+    "hasta": "lung_026",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4537066545350141,
+    "loblar": [
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.2877862950969005,
+        "oran": 0.16737022065222837
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.1683730184354491,
+        "oran": 0.20374861048331497
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.003952498562857541,
+        "oran": 0.0853359623778429
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.2184529101395136,
+        "oran": 0.2863364338827857
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.2860438630191403,
+        "oran": 0.2572087726038281
+      }
+    ]
+  },
+  {
+    "hasta": "lung_027",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.48037586677785443,
+    "loblar": [
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.16960840648260517,
+        "oran": 0.20344594041176173
+      },
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.1076931678217385,
+        "oran": 0.20969210556189144
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": -0.09469015455538536,
+        "oran": 0.07695133686279225
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.15184579240835322,
+        "oran": 0.270683761215963
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.19613427973795852,
+        "oran": 0.23922685594759172
+      }
+    ]
+  },
+  {
+    "hasta": "lung_028",
+    "hata": false,
+    "uyari_sayisi": 2,
+    "supheli_loblar": [
+      [
+        "Sol alt lob",
+        -52
+      ]
+    ],
+    "sol_oran": 0.4334461626361198,
+    "loblar": [
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.5185260908573296,
+        "oran": 0.11314636864852755
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.1783885579836035,
+        "oran": 0.20129480329401714
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.25254054702565615,
+        "oran": 0.25050810940513124
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.35001087840860784,
+        "oran": 0.11475092466473168
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.3629778467557117,
+        "oran": 0.32029979398759223
+      }
+    ]
+  },
+  {
+    "hasta": "lung_029",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4315406074595736,
+    "loblar": [
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.22332280070206,
+        "oran": 0.18251914183501589
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.09624564733381004,
+        "oran": 0.22141981640321654
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.05966581116833097,
+        "oran": 0.24902146562455776
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.0813283778548521,
+        "oran": 0.09191291211766243
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.2756333200977368,
+        "oran": 0.25512666401954737
+      }
+    ]
+  },
+  {
+    "hasta": "lung_031",
+    "hata": false,
+    "uyari_sayisi": 0,
+    "supheli_loblar": [],
+    "sol_oran": 0.4547597101351491,
+    "loblar": [
+      {
+        "etiket": "Sol alt lob",
+        "sapma": -0.26170610322574933,
+        "oran": 0.1734990657419489
+      },
+      {
+        "etiket": "Sağ alt lob",
+        "sapma": -0.011357254535476192,
+        "oran": 0.24221747263880833
+      },
+      {
+        "etiket": "Sağ üst lob",
+        "sapma": 0.05771505619151365,
+        "oran": 0.21154301123830274
+      },
+      {
+        "etiket": "Sağ orta lob",
+        "sapma": 0.0762330116204687,
+        "oran": 0.09147980598773985
+      },
+      {
+        "etiket": "Sol üst lob",
+        "sapma": 0.19685380592851154,
+        "oran": 0.2812606443932002
+      }
+    ]
+  }
+]

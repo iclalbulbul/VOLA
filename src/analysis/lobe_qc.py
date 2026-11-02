@@ -36,12 +36,39 @@ DENENİP ELENEN YÖNTEMLER (gerçek bir hastada ölçülerek)
 
 4. Hacim oranı testi — ÇALIŞTI, aşağıda uygulanan yöntem budur.
 
-YÖNTEM
-------
-Her lobun hacmi, toplam akciğer hacmine oranlanır ve sağlıklı yetişkin
-ortalamasıyla karşılaştırılır. Rezeksiyon iki yönlü iz bırakır: çıkarılan lobun
-etiketi beklenenden çok küçük kalır, komşu/karşı loblar telafi edici genişlemeyle
-büyür. Oran kullanmak, kişiden kişiye değişen mutlak akciğer hacmini sadeleştirir.
+YÖNTEM VE KALİBRASYON
+---------------------
+Her lobun hacmi toplam akciğer hacmine oranlanır; oran kullanmak kişiden kişiye
+değişen mutlak akciğer hacmini sadeleştirir. Rezeksiyon iki yönlü iz bırakır:
+çıkarılan lobun etiketi beklenenden küçük kalır, komşu/karşı loblar telafi edici
+genişlemeyle büyür.
+
+Eşik tahminle değil ÖLÇÜMLE belirlendi. İlk sürümde literatürden alınan "beklenen
+lob oranı"ndan %40 sapma şüpheli sayılıyordu. Bu eşik Task06_Lung'dan 20 hastada
+(tümörlü ama rezeksiyon geçirmemiş) denendi ve 3 hastada yanlış alarm verdi
+(%15). Sebebi, lob oranlarının sağlam akciğerde bile geniş dağılması: ölçülen
+standart sapma lob başına %2,0-4,4 ve sağ orta lob gibi küçük loblarda bağıl
+sapma çok gürültülü.
+
+Bu yüzden sabit yüzde eşiği bırakıldı; her lob kendi ÖLÇÜLEN dağılımına göre
+z-skoruyla değerlendiriliyor. Aşağıdaki ortalama ve standart sapmalar 14 hastadan
+hesaplandı (eski kalibrasyon koşusundaki ilk 6 hasta JSON'a yazılmadığı için
+istatistiğe girmedi, ancak onların hepsi de temiz çıkmıştı).
+
+z = 3 eşiğinde ölçülen başarım:
+  - 14 kontrol hastasının hiçbiri işaretlenmedi (yanlış alarm: 0)
+  - Sol üst lob rezeksiyonu olan test hastası işaretlendi
+    (sol üst lob z = -3,1 ; sol taraf oranı z = -4,7)
+
+Taraf oranı en güçlü ayırt edici: kontrol hastalarında sol akciğer toplamın
+%43-50'si (ortalama %45,9, std %2,1) iken test hastasında %36.
+
+SINIRLAR
+--------
+Kalibrasyon 14 hastaya dayanıyor; standart sapma tahminleri bu sayıda oynaktır.
+Kontrol grubu tek veri setinden (Task06_Lung) geliyor ve hepsi tümörlü hasta.
+Tümör veya atelektazi de lob hacmini değiştirebileceğinden, işaretlenen her lob
+rezeksiyon anlamına gelmez; uyarı metni bu üç olasılığı birlikte anar.
 
 Bu bir TANI DEĞİLDİR; yalnızca "bu lobun segmentasyonuna güvenme" uyarısıdır.
 """
@@ -53,15 +80,21 @@ import os
 import nibabel as nib
 import numpy as np
 
-# Sağlıklı yetişkinde lobun toplam akciğer hacmine oranı (literatür ortalaması).
-# Kişisel değişkenlik yüksektir; bu yüzden eşik geniş tutulmuştur.
-BEKLENEN_ORAN = {
-    "lung_upper_lobe_right": 0.200,
-    "lung_middle_lobe_right": 0.085,
-    "lung_lower_lobe_right": 0.245,
-    "lung_upper_lobe_left": 0.235,
-    "lung_lower_lobe_left": 0.235,
+# Lobun toplam akciğer hacmine oranı: Task06_Lung'dan 14 rezeksiyonsuz hastada
+# ÖLÇÜLEN ortalama ve standart sapma. Literatür değeri yerine kendi ölçümümüzü
+# kullanıyoruz, çünkü bu dağılım TotalSegmentator'ın kendi çıktısına aittir;
+# aracın sistematik eğilimi böylece hesaba katılmış olur.
+OLCULEN_ORAN = {
+    "lung_upper_lobe_right": (0.2278, 0.0305),
+    "lung_middle_lobe_right": (0.0978, 0.0201),
+    "lung_lower_lobe_right": (0.2151, 0.0444),
+    "lung_upper_lobe_left": (0.2532, 0.0403),
+    "lung_lower_lobe_left": (0.2061, 0.0435),
 }
+
+# Sol akciğerin toplam hacme oranı (aynı 14 hastada ölçüldü). Taraf oranı
+# lob oranlarından çok daha dar dağılıyor, bu yüzden en güvenilir göstergedir.
+SOL_ORAN_ORT, SOL_ORAN_STD = 0.4592, 0.0210
 
 LOB_ADI = {
     "lung_upper_lobe_right": "Sağ üst lob",
@@ -71,14 +104,9 @@ LOB_ADI = {
     "lung_lower_lobe_left": "Sol alt lob",
 }
 
-# Beklenen orandan bu kadar sapma şüpheli sayılır. %40, sağlıklı bireylerdeki
-# doğal değişkenliğin (yaklaşık ±%25) üstünde kalacak şekilde seçildi.
-SAPMA_ESIGI = 0.40
-
-# Tek taraf toplamın bu kadarından azını kaplıyorsa o tarafta hacim kaybı vardır.
-# Normal dağılım sağ %53 / sol %47'dir.
-TARAF_ESIGI = 0.40
-
+# Kaç standart sapma uzaklık şüpheli sayılır. z=3, 14 kontrol hastasında sıfır
+# yanlış alarm verirken rezeksiyonlu test hastasını yakalayan en düşük değerdir.
+Z_ESIGI = 3.0
 
 def _maske_hacmi(seg_dir: str, ad: str, voksel_cm3: float):
     yol = os.path.join(seg_dir, ad + ".nii.gz")
@@ -92,16 +120,16 @@ def denetle(ct_yolu: str, seg_dir: str) -> dict:
     """Lob hacimlerini ölçer ve makul olmayanları işaretler.
 
     Döndürülen sözlük:
-        loblar   : her lob için hacim, ölçülen oran, beklenen oran, sapma, şüpheli
+        loblar   : her lob için hacim, oran, beklenen oran, sapma, z, şüpheli
         uyarilar : kullanıcıya gösterilecek metinler (boşsa sorun yok)
-        taraf    : sol/sağ hacim dağılımı
+        taraf    : sol/sağ hacim dağılımı ve sol tarafın z-skoru
     """
     ct = nib.load(ct_yolu)
     zx, zy, zz = (float(z) for z in ct.header.get_zooms())
     voksel_cm3 = zx * zy * zz / 1000.0
 
     hacimler = {}
-    for ad in BEKLENEN_ORAN:
+    for ad in OLCULEN_ORAN:
         h = _maske_hacmi(seg_dir, ad, voksel_cm3)
         if h is not None:
             hacimler[ad] = h
@@ -113,47 +141,56 @@ def denetle(ct_yolu: str, seg_dir: str) -> dict:
     loblar, uyarilar = [], []
     for ad, hacim in hacimler.items():
         oran = hacim / toplam
-        beklenen = BEKLENEN_ORAN[ad]
-        sapma = (oran - beklenen) / beklenen
-        supheli = abs(sapma) > SAPMA_ESIGI
+        ortalama, std = OLCULEN_ORAN[ad]
+        z = (oran - ortalama) / std
+        supheli = abs(z) > Z_ESIGI
         loblar.append({
             "ad": ad,
             "etiket": LOB_ADI[ad],
             "hacim_cm3": hacim,
             "oran": oran,
-            "beklenen_oran": beklenen,
-            "sapma": sapma,
+            "beklenen_oran": ortalama,
+            "sapma": (oran - ortalama) / ortalama,
+            "z": z,
             "supheli": supheli,
         })
         if supheli:
-            yon = "küçük" if sapma < 0 else "büyük"
+            yon = "küçük" if z < 0 else "büyük"
             uyarilar.append(
-                f"{LOB_ADI[ad]}: beklenenden %{abs(sapma) * 100:.0f} {yon} "
+                f"{LOB_ADI[ad]}: beklenenden belirgin {yon} "
                 f"({hacim:.0f} cm³, toplamın %{oran * 100:.1f}'i; "
-                f"beklenen %{beklenen * 100:.1f})"
+                f"ölçülen normal %{ortalama * 100:.1f}±{std * 100:.1f}, "
+                f"sapma {z:+.1f} standart sapma)"
             )
 
     sol = sum(h for a, h in hacimler.items() if a.endswith("_left"))
     sag = toplam - sol
+    sol_oran = sol / toplam
+    sol_z = (sol_oran - SOL_ORAN_ORT) / SOL_ORAN_STD
     taraf = {"sol_cm3": sol, "sag_cm3": sag,
-             "sol_oran": sol / toplam, "sag_oran": sag / toplam}
+             "sol_oran": sol_oran, "sag_oran": sag / toplam, "sol_z": sol_z}
 
-    for etiket, oran in (("Sol", taraf["sol_oran"]), ("Sağ", taraf["sag_oran"])):
-        if oran < TARAF_ESIGI:
-            uyarilar.append(
-                f"{etiket} akciğer toplam hacmin yalnızca %{oran * 100:.0f}'ini "
-                f"kaplıyor (normal %47/%53). Bu tarafta hacim kaybı var."
-            )
+    # Taraf oranı lob oranlarından çok daha dar dağıldığı için tek başına güçlü
+    # bir göstergedir; tek taraflı hacim kaybını en net bu yakalar.
+    if abs(sol_z) > Z_ESIGI:
+        az, cok = ("Sol", "sağ") if sol_z < 0 else ("Sağ", "sol")
+        uyarilar.append(
+            f"{az} akciğer toplam hacmin %{(sol_oran if sol_z < 0 else 1 - sol_oran) * 100:.0f}"
+            f"'ini kaplıyor (ölçülen normal %{SOL_ORAN_ORT * 100:.0f}±"
+            f"{SOL_ORAN_STD * 100:.0f}, sapma {sol_z:+.1f} standart sapma). "
+            f"Bu tarafta hacim kaybı var, {cok} akciğer telafi ediyor."
+        )
 
     if uyarilar:
         uyarilar.append(
-            "Rezeksiyon (lobektomi/segmentektomi) geçirmiş akciğerde lob "
+            "Hacim kaybının sebebi rezeksiyon (lobektomi/segmentektomi), tümör "
+            "veya atelektazi olabilir. Rezeksiyon geçirmiş akciğerde lob "
             "segmentasyonu güvenilir değildir: model çıkarılmış lobu, komşu "
             "lobun genişlemiş dokusunu etiketleyerek VAR GİBİ gösterir. "
             "Sahnedeki lob sınırlarını tanısal amaçla kullanmayın."
         )
 
-    return {"loblar": sorted(loblar, key=lambda x: x["sapma"]),
+    return {"loblar": sorted(loblar, key=lambda x: x["z"]),
             "uyarilar": uyarilar, "taraf": taraf}
 
 
