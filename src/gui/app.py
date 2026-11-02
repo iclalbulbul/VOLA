@@ -1439,6 +1439,17 @@ class LungViewerApp(QMainWindow):
                     f"TotalSegmentator '{task}' görevinde başarısız oldu "
                     f"(çıkış kodu {result.returncode}).\n\n{detail[-1500:]}"
                 )
+        # Lob makullük denetimi: TotalSegmentator "bu lob yok" diyemediği için
+        # rezeksiyon görmüş akciğerde olmayan lobu var gibi gösterir. Denetim
+        # mesh üretiminden ÖNCE yapılır ki hata durumunda bile sonuç elimizde
+        # olsun; segmentasyon dosyaları bu aşamada diskte hazırdır.
+        try:
+            from src.analysis.lobe_qc import denetle
+            lob_denetimi = denetle(filepath, totalseg_dir)
+        except Exception as error:      # denetim asla sahne üretimini engellememeli
+            print(f"Lob denetimi yapılamadı: {error}")
+            lob_denetimi = {"loblar": [], "uyarilar": [], "taraf": None}
+
         try:
             structures_cfg, self.model = build_combined_scene(
                 self.cfg, filepath, totalseg_dir, mesh_dir, self.device, self.model
@@ -1447,7 +1458,8 @@ class LungViewerApp(QMainWindow):
             # Hata olsa da olmasa da GPU belleği bırakılmalı.
             self._release_gpu_memory("detaylı sahne")
 
-        return {"structures_cfg": structures_cfg, "mesh_dir": mesh_dir}
+        return {"structures_cfg": structures_cfg, "mesh_dir": mesh_dir,
+                "lob_denetimi": lob_denetimi}
 
     def _release_gpu_memory(self, context: str = ""):
         """PyTorch'un ayırdığı GPU belleğini sürücüye geri verir.
@@ -1480,6 +1492,8 @@ class LungViewerApp(QMainWindow):
         self._stop_busy()
         self._set_viewer_rendering(True)
         self._render_combined_scene(result["structures_cfg"], result["mesh_dir"])
+        self._last_lobe_qc = result.get("lob_denetimi")
+        self._uyar_lob_denetimi(self._last_lobe_qc)
 
         # Sahne oluşur oluşmaz .glb'yi de üret ki "3B Görünüm" sekmesi hazır olsun
         try:
@@ -1498,6 +1512,24 @@ class LungViewerApp(QMainWindow):
             # Dışa aktarım başarısız olsa bile PyVista sahnesi zaten gösterildi,
             # kullanıcının ana işini engellemeyelim, sadece bilgilendirelim.
             self.status_label.setText(f"Detaylı sahne yüklendi. (GLB dışa aktarımı başarısız: {e})")
+
+    def _uyar_lob_denetimi(self, sonuc):
+        """Lob hacimleri beklenenden saparsa kullanıcıyı açıkça uyarır.
+
+        Sessizce çizmek yerine uyarmak şart: pürüzsüz mesh, hatalı etiketi
+        kendinden emin gösteriyor ve kullanıcıda yanlış güven yaratıyor.
+        """
+        if not sonuc or not sonuc.get("uyarilar"):
+            return
+
+        from src.analysis.lobe_qc import ozet_metni
+
+        kutu = QMessageBox(self)
+        kutu.setIcon(QMessageBox.Warning)
+        kutu.setWindowTitle("Lob segmentasyonu güvenilir olmayabilir")
+        kutu.setText("Lob hacimlerinde beklenmeyen sapma saptandı.")
+        kutu.setInformativeText(ozet_metni(sonuc))
+        kutu.exec_()
 
     def _on_advanced_scene_error(self, message: str):
         self._stop_busy()
@@ -1678,6 +1710,7 @@ class LungViewerApp(QMainWindow):
                 getattr(self, "_last_measurements", None),
                 self._last_scene_structures_cfg,
                 self._captured_images,
+                getattr(self, "_last_lobe_qc", None),
             )
         except Exception as error:
             QMessageBox.critical(self, "Hata", f"Rapor oluşturulamadı:\n{error}")

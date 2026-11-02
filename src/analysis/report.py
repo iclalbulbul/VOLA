@@ -50,6 +50,7 @@ def build_report_html(
     measurements: dict | None,
     structures_cfg: dict | None,
     image_count: int = 0,
+    lobe_qc: dict | None = None,
 ) -> str:
     """Raporun HTML gövdesini kurar."""
     from src.analysis.measurements import format_report_lines
@@ -82,6 +83,24 @@ def build_report_html(
             f"<table><tr><th width='190'>Yapı</th><th>Saydamlık</th></tr>{rows}</table>"
         )
 
+    if lobe_qc and lobe_qc.get("loblar"):
+        rows = "".join(
+            f"<tr{' class=alt' if i % 2 else ''}><td width='150'>{l['etiket']}</td>"
+            f"<td width='90'>{l['hacim_cm3']:.0f} cm&sup3;</td>"
+            f"<td width='90'>%{l['oran'] * 100:.1f}</td>"
+            f"<td>{'%+.0f%%' % (l['sapma'] * 100)}"
+            f"{' &nbsp;<b>şüpheli</b>' if l['supheli'] else ''}</td></tr>"
+            for i, l in enumerate(lobe_qc["loblar"])
+        )
+        parts.append("<h2>Lob Hacim Denetimi</h2>")
+        parts.append(
+            "<table><tr><th width='150'>Lob</th><th width='90'>Hacim</th>"
+            f"<th width='90'>Toplam içi</th><th>Beklenenden sapma</th></tr>{rows}</table>"
+        )
+        if lobe_qc.get("uyarilar"):
+            uyari = "<br>".join("• " + u for u in lobe_qc["uyarilar"])
+            parts.append(f"<p class='note'><b>Uyarı.</b><br>{uyari}</p>")
+
     if image_count:
         parts.append("<h2>3B Görünüm</h2>")
         for index in range(image_count):
@@ -107,6 +126,7 @@ def save_pdf(
     measurements: dict | None,
     structures_cfg: dict | None,
     scene_images: list | QImage | None = None,
+    lobe_qc: dict | None = None,
 ) -> str:
     """Raporu PDF olarak yazar ve dosya yolunu döndürür.
 
@@ -127,7 +147,10 @@ def save_pdf(
         # HTML içindeki <img src='sceneN'> bu kaynaklara çözümlenir.
         document.addResource(QTextDocument.ImageResource, QUrl(f"scene{index}"), image)
 
-    document.setHtml(build_report_html(ct_path, measurements, structures_cfg, len(images)))
+    document.setHtml(
+        build_report_html(ct_path, measurements, structures_cfg,
+                          len(images), lobe_qc)
+    )
 
     writer = QPdfWriter(output_path)
     writer.setPageSize(QPageSize(QPageSize.A4))
