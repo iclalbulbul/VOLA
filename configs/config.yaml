@@ -49,6 +49,11 @@ training:
   loss: "dice_ce"                    # Dice + Cross Entropy birleşik kayıp fonksiyonu
 
 visualization:
+  # Bronkopulmoner segmentleri (sag 10, sol 8) sahneye ekle.
+  # Hava yolu dallanmasindan turetilir; ayrintilar src/analysis/segments.py.
+  # Sahne suresine hasta basina yaklasik 4 dakika ekler; kapatmak icin false.
+  bronkopulmoner_segmentler: true
+
   # Şu an eğitilmiş, tek-sınıflı (arka plan=0, tümör=1) modelin çıktısı için:
   tumor_only_structures:
     tumor: {label_value: 1, color: [1.0, 0.0, 0.0], opacity: 1.0}

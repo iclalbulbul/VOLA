@@ -26,6 +26,24 @@ BASE_DIR = _get_base_dir()
 # Three.js tabanlı 3B görüntüleyici. (Unity WebGL yaklaşımı terk edildi:
 # QtWebEngine 5.15 = Chromium 83 ve Unity 6'nın ürettiği WebAssembly/JS
 # bu motorda çalışmıyor.)
+
+def _konsolu_utf8_yap():
+    """stdout/stderr'i UTF-8'e sabitler.
+
+    Turkce Windows'ta konsol kodlamasi cp1254 ve bu kod sayfasi '+' disindaki
+    isaretleri (ok, onay, kutu cizgileri) kodlayamiyor; tek bir print cagrisi
+    UnicodeEncodeError ile tum islemi dusurebiliyordu -- mesh uretimi tam da
+    boyle cokmustu. pythonw altinda akislar None olabilecegi icin korumali.
+    """
+    for akis in (sys.stdout, sys.stderr):
+        try:
+            akis.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+_konsolu_utf8_yap()
+
 APP_TITLE = "VOLA"
 APP_SUBTITLE = "AI & 3D Respiratory Simulation"
 

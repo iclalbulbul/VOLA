@@ -19,12 +19,17 @@ from skimage import measure
 import pyvista as pv
 
 
-def label_to_mesh(mask: np.ndarray, label_value: int, spacing: tuple[float, float, float]):
+def label_to_mesh(mask: np.ndarray, label_value: int, spacing: tuple[float, float, float],
+                  decimate: float | None = None):
     """Tek bir etiket değeri için marching cubes uygular, PyVista mesh döndürür.
 
     mask: 3B numpy array (segmentasyon çıktısı, argmax alınmış hali)
     label_value: hangi sınıfın yüzeyini çıkaracağız (config.yaml -> visualization.structures)
     spacing: voxel'in gerçek dünya boyutu (mm) -- gerçekçi ölçek için şart
+    decimate: 0-1 arası seyreltme oranı (0.7 = üçgenlerin %70'i atılır).
+        Bronkopulmoner segmentler gibi ikincil yapılarda kullanılır: 18 segment
+        seyreltilmeden 60 MB STL üretiyor ve Chromium 83 tabanlı görüntüleyiciyi
+        gereksiz yere yoruyor. Loblar ve tümör seyreltilmez.
     """
     binary_mask = (mask == label_value).astype(np.uint8)
 
@@ -48,21 +53,27 @@ def label_to_mesh(mask: np.ndarray, label_value: int, spacing: tuple[float, floa
     # Ekstra ince bir Laplacian geçişi, kalan küçük pürüzleri de alır.
     mesh = mesh.smooth(n_iter=20, relaxation_factor=0.1)
 
+    if decimate:
+        # Yumuşatmadan SONRA seyreltilir: önce seyreltilirse yumuşatma
+        # kaba üçgenler üzerinde çalışıp yüzeyi bozuyor.
+        mesh = mesh.decimate(decimate)
+
     return mesh
 
 
-def export_all_structures(mask: np.ndarray, spacing: tuple, structures_cfg: dict, output_dir: str):
+def export_all_structures(mask: np.ndarray, spacing: tuple, structures_cfg: dict,
+                          output_dir: str, decimate: float | None = None):
     """config.yaml -> visualization.structures altındaki her yapı için mesh üretip
     .stl olarak kaydeder. Unity/Blender gibi programlara doğrudan import edilebilir."""
     os.makedirs(output_dir, exist_ok=True)
     meshes = {}
 
     for name, props in structures_cfg.items():
-        mesh = label_to_mesh(mask, props["label_value"], spacing)
+        mesh = label_to_mesh(mask, props["label_value"], spacing, decimate)
         if mesh is not None:
             out_path = os.path.join(output_dir, f"{name}.stl")
             mesh.save(out_path)
-            print(f"  ✓ {name}: {out_path}  ({mesh.n_points} nokta, {mesh.n_cells} üçgen)")
+            print(f"  + {name}: {out_path}  ({mesh.n_points} nokta, {mesh.n_cells} üçgen)")
             meshes[name] = mesh
 
     return meshes

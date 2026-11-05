@@ -96,7 +96,7 @@ def main():
                     best_dice = mean_dice
                     ckpt_path = os.path.join(cfg["paths"]["checkpoint_dir"], "best_model.pth")
                     torch.save(model.state_dict(), ckpt_path)
-                    print(f"  ✓ Yeni en iyi model kaydedildi: {ckpt_path} (Dice={best_dice:.4f})")
+                    print(f"  + Yeni en iyi model kaydedildi: {ckpt_path} (Dice={best_dice:.4f})")
 
     print(f"Eğitim tamamlandı. En iyi doğrulama Dice skoru: {best_dice:.4f}")
 

@@ -29,6 +29,9 @@
 15. [Çözülen kritik sorunlar](#15-çözülen-kritik-sorunlar)
 16. [Kütüphane envanteri](#16-kütüphane-envanteri)
 17. [Dosya referansı](#17-dosya-referansı)
+18. [Lob segmentasyonu makullük denetimi](#18-lob-segmentasyonu-makullük-denetimi)
+19. [Bronkopulmoner segmentler](#19-bronkopulmoner-segmentler)
+20. [Tümör karar eşiği](#20-tümör-karar-eşiği)
 
 ---
 
@@ -1154,28 +1157,39 @@ src/
 ├── training/
 │   └── train.py               105   Eğitim döngüsü, DiceCELoss, en iyi checkpoint
 ├── inference/
-│   └── predict_and_visualize.py 232 4 çıkarım fonksiyonu + son işleme
+│   └── predict_and_visualize.py 245 4 çıkarım fonksiyonu + son işleme, karar eşiği
 ├── visualization/
-│   ├── combine_full_scene.py   60   Tümör + TotalSegmentator birleştirme
+│   ├── combine_full_scene.py  138   Tümör + TotalSegmentator + segment birleştirme
 │   ├── mesh_export.py         105   Marching cubes, Taubin, glTF dışa aktarım
 │   ├── lung_context.py         70   Kaba akciğer maskesi (görsel bağlam)
 │   ├── vessel_integration.py   92   Damar mesh'leri, kalp çıkarma
 │   └── scene_render.py         55   PyVista sahne (CLI)
 ├── analysis/
 │   ├── measurements.py        152   Hacim, çap, lob, odak sayısı
-│   └── report.py              142   Qt PDF motoruyla rapor
+│   ├── lobe_qc.py             205   Lob hacim makullük denetimi (z-skoru)
+│   ├── segments.py            298   Bronkopulmoner segmentler (18 adet)
+│   └── report.py              155   Qt PDF motoruyla rapor + lob denetimi
 ├── io_tools/
 │   └── dicom_import.py        130   DICOM/NRRD/MHA → NIfTI
 ├── utils/
 │   └── dicom_io.py             58   Mahremiyet denetimi
 └── gui/
-    ├── app.py                2419   Ana uygulama, dock mimarisi, HTTP sunucusu
+    ├── app.py                2452   Ana uygulama, dock mimarisi, HTTP sunucusu
     └── threejs_viewer/
         ├── index.html         460   Three.js sahnesi + JS API
         └── vendor/                  three.js r160 (1,3 MB)
 
+scripts/
+├── eval_dice.py                   Doğrulama Dice ölçümü
+├── esik_taramasi.py               Karar eşiği taraması + leave-one-out
+├── lobe_qc_dogrula.py             Lob denetimi kalibrasyonu (20 hasta)
+├── segment_dogrula.py             Segment çıkarımı doğrulaması
+└── lobe_qc_kalibrasyon.json       Kalibrasyon ham ölçümleri
+
 packaging/
 ├── build_package.py               Windows dağıtım paketi
+├── make_release_zip.py            Release ZIP üreticisi
+├── md_to_pdf.py                   Markdown → PDF dönüştürücü
 ├── launcher.py                    Küçük başlatıcı (PyInstaller)
 ├── install_unix.sh                macOS/Linux kurulum (TEST EDİLMEDİ)
 ├── build_poster.py                A3 kullanma kılavuzu
@@ -1185,6 +1199,293 @@ packaging/
 configs/config.yaml                Tüm parametreler
 outputs/checkpoints/best_model.pth Eğitilmiş model (18,4 MB)
 ```
+
+---
+
+## 18. Lob segmentasyonu makullük denetimi
+
+### 18.1 Sorun
+
+Gerçek bir hastada, sol üst lobu rezeksiyonla çıkarılmış olmasına rağmen
+sahnede o lob sapasağlam göründü. Sebep bir kodlama hatası değil, kullanılan
+modelin yapısal sınırı:
+
+TotalSegmentator'ın altındaki nnU-Net, her vokseli beş lob sınıfından birine
+atayan bir sınıflandırıcıdır; **"burada lob yok" diyebileceği bir çıktı sınıfı
+yoktur.** Eğitim kümesi de neredeyse tamamen sağlam anatomiden oluşur.
+Lobektomi sonrası kalan akciğer genişleyip boşluğu doldurur; ağ bu genişlemiş
+**gerçek** dokunun bir kısmını, çıkarılmış lobun etiketiyle işaretler.
+
+Bizim boru hattımız durumu ağırlaştırıyor: marching cubes + Taubin yumuşatma,
+hatalı etiketi pürüzsüz ve kapalı bir yüzeye çevirir. Modelin tahmin
+yürüttüğüne dair hiçbir görsel ipucu kalmaz; kullanıcıda yersiz güven oluşur.
+
+### 18.2 Denenip elenen yöntemler
+
+Üçü de gerçek hastada ölçülerek elendi.
+
+**Yoğunluk (HU) testi — çalışmadı.**
+Beklenti: uydurma lob, ameliyat boşluğunun üstüne oturur ve ortalama HU'su
+0'a yaklaşır. Ölçüm:
+
+| Lob | Hacim | ort. HU | havalı voksel |
+|---|---|---|---|
+| Sol üst | 392 cm³ | −763 | %95,7 |
+| Sol alt | 716 cm³ | −695 | %93,6 |
+| Sağ üst | 860 cm³ | −740 | %94,9 |
+| Sağ orta | 321 cm³ | −774 | %95,1 |
+| Sağ alt | 786 cm³ | −685 | %92,3 |
+
+Beş lobun da yoğunluğu normal parankim değerinde. Sebep: ağ boşluğu boyamıyor,
+**komşu lobun gerçek dokusunu çalıyor.** Maske sahici parankim üstünde
+oturduğundan yoğunluk testi hiçbir şey yakalayamıyor.
+
+**Fissür testi — pozitif kontrolde başarısız.**
+Beklenti: gerçek lob sınırında fissür çizgisi HU yükselişi yaratır. Ölçüm: sağ
+akciğerin **gerçek** major fissüründe yükseliş **+0 HU**. 1,25 mm kesit
+kalınlığı ve STANDARD çekirdekte fissür, kısmi hacim etkisiyle ortalamanın
+içinde kayboluyor. Kontrolü geçemeyen test geçersizdir, kullanılmadı.
+
+**Cerrahi zımba arama — bu hastada sonuç vermedi.**
+Akciğer içinde metalik yoğunluk (HU > 1800) bulunamadı; yüksek HU kümelerinin
+tamamı omuz/boyun seviyesinde damar kontrastı ve ışın sertleşmesi artefaktıydı.
+Zımba bulunması güçlü kanıttır, bulunmaması rezeksiyonu dışlamaz.
+
+### 18.3 Uygulanan yöntem
+
+Her lobun hacmi toplam akciğer hacmine oranlanır. Oran kullanmak, kişiden
+kişiye değişen mutlak akciğer hacmini sadeleştirir. Rezeksiyon iki yönlü iz
+bırakır: çıkarılan lobun etiketi beklenenden küçük kalır, komşu/karşı loblar
+telafi edici genişlemeyle büyür.
+
+**Eşik tahminle değil ölçümle belirlendi.** İlk sürümde literatürden alınan
+beklenen orandan %40 sapma şüpheli sayılıyordu. Task06_Lung'dan 20 rezeksiyonsuz
+hastada denendi ve **3 yanlış alarm** verdi (%15). Sebebi, lob oranlarının
+sağlam akciğerde bile geniş dağılması: ölçülen standart sapma lob başına
+%2,0–4,4 ve sağ orta lob gibi küçük loblarda bağıl sapma tek vakada +%64'e
+çıkabiliyor.
+
+Sabit yüzde eşiği bırakıldı; her lob kendi **ölçülen** dağılımına göre
+z-skoruyla değerlendiriliyor:
+
+| Lob | ölçülen oran | std |
+|---|---|---|
+| Sağ üst | %22,8 | 3,0 |
+| Sağ orta | %9,8 | 2,0 |
+| Sağ alt | %21,5 | 4,4 |
+| Sol üst | %25,3 | 4,0 |
+| Sol alt | %20,6 | 4,4 |
+| **Sol akciğer payı** | **%45,9** | **2,1** |
+
+Literatür değeri yerine kendi ölçümümüz kullanılıyor, çünkü bu dağılım
+TotalSegmentator'ın kendi çıktısına aittir; aracın sistematik eğilimi böylece
+hesaba katılmış olur.
+
+### 18.4 Ölçülen başarım
+
+z = 3 eşiğinde:
+
+| | Sonuç |
+|---|---|
+| 14 kontrol hastası (rezeksiyonsuz) | **0 işaretleme** |
+| Test hastası, sol üst lob | işaretlendi, z = −3,1 |
+| Test hastası, sol taraf oranı | işaretlendi, z = −4,7 |
+
+Taraf oranı en güçlü ayırt edici çıktı: kontrol hastalarında sol akciğer
+toplamın %43–50'si, test hastasında %36.
+
+Sonuç arayüzde uyarı penceresi olarak gösterilir ve PDF rapora "Lob Hacim
+Denetimi" bölümü olarak girer.
+
+### 18.5 Sınırlar
+
+Kalibrasyon 14 hastaya dayanıyor; standart sapma tahminleri bu sayıda oynaktır.
+Kontrol grubu tek veri setinden geliyor ve hepsi tümörlü hasta. Tümör veya
+atelektazi de lob hacmini değiştirebileceğinden işaretlenen her lob rezeksiyon
+anlamına gelmez; uyarı metni üç olasılığı birlikte anar. **Tanı değildir**,
+"bu lobun segmentasyonuna güvenme" uyarısıdır.
+
+Kod: `src/analysis/lobe_qc.py` · kalibrasyon: `scripts/lobe_qc_dogrula.py`
+
+---
+
+## 19. Bronkopulmoner segmentler
+
+### 19.1 Gereksinim
+
+Göğüs cerrahisi danışmanımız, akciğerin lob düzeyinin altında
+**bronkopulmoner segmentlere** ayrılmasını istedi ve segmentlerin hastanın
+kendi bronş dallanmasından türetilmesi gerektiğini belirtti. Sınırların
+yaklaşık çizilmesinin kabul edilebilir olduğunu da açıkça söyledi — klinik
+pratikte de yaklaşık çizilir.
+
+Hedef yapı: **sağda 10, solda 8** segment. Lingula sol üst lobun parçası sayılır
+(S4–S5); sağ orta lobun soldaki karşılığıdır. Solda S7 yoktur.
+
+| Lob | Segmentler |
+|---|---|
+| Sağ üst | S1, S2, S3 |
+| Sağ orta | S4, S5 |
+| Sağ alt | S6, S7, S8, S9, S10 |
+| Sol üst | S1+2, S3, S4, S5 |
+| Sol alt | S6, S8, S9, S10 |
+
+**Neden S numarası, neden apikal/posterior değil.** Bir dalın anatomik kimliğini
+konumundan tahmin etmek hataya açıktır. Numaralandırma yanlış isimlendirme
+riskini ortadan kaldırır; danışmanımız da bu yaklaşımı onayladı.
+
+### 19.2 Hazır çözüm neden yok
+
+- TotalSegmentator'ın 53 görevi arasında akciğer segmenti **yok**; karaciğer
+  için segment modeli var, akciğer için yok.
+- Çağrılabilecek, önceden eğitilmiş bir akciğer segmenti modeli bulunmuyor.
+- Segment etiketli public BT veri seti bulunamadı; hava yolu setleri
+  (AeroPath vb.) yalnızca trakea ve bronş etiketi içeriyor.
+- Literatürdeki en güncel çalışma (Chen ve ark., *Quantitative Imaging in
+  Medicine and Surgery*) beş aşamalı bir zincir kuruyor: akciğer → lob → bronş
+  ağacı → dal etiketleme → segment. Kritik aşama olan segmental bronş
+  adlandırması insan müdahalesi gerektirdiği için çalışma yarı otomatik.
+
+Dolayısıyla yöntemi kendimiz kurduk.
+
+### 19.3 Uygulanabilirlik ölçümü
+
+Segmental bronşlar 3.–4. kuşakta bulunur. Hava yolu maskesi oraya kadar
+inemiyorsa bölünme mümkün olmaz. Test hastasında ölçüldü:
+
+| Lob | Gereken segment | Bulunan ayrı dal | Maks kuşak |
+|---|---|---|---|
+| Sağ üst | 3 | 58 | 17 |
+| Sağ orta | 2 | 21 | 23 |
+| Sağ alt | 5 | 37 | 16 |
+| Sol üst | 4 | 12 | 11 |
+| Sol alt | 4 | 37 | 16 |
+
+Ağaç fazlasıyla yeterli; bölünme konumsal tahminle değil gerçek dallanmayla
+yapılabiliyor.
+
+### 19.4 Denenip elenen yöntemler
+
+**1. "En kalın dalı böl" ile doğrudan n alt ağaca bölme.** Her adımda bir dev
+bir cüce alt ağaç çıkıyor. Dev alt ağacın iskeleti lobun tamamını kat ettiği
+için en-yakın-dal ataması hacmin %90'ını ona veriyordu: sağ alt lobda S6
+**689 cm³**, S7 ve S8 **boş**.
+
+**2. Kuşak sırasına (FIFO) göre bölme.** Üst lobları düzeltti, alt loblarda
+aynı kaldı; yürüyüş alt loblarda yalnızca 1–3 dal üretebiliyordu.
+
+**3. Yürüyüşü lob maskesiyle sınırlama.** Daha kötü sonuç verdi. Hiler
+segmental bronşlar parankim maskesinin dışında, mediastinal olukta seyrettiği
+için bağlantı kopuyor ve sağ alt lob tamamen boş çıkıyordu.
+
+### 19.5 Uygulanan yöntem
+
+Ağaç yürüyüşü tamamen bırakıldı; doğrudan ayrıştırma kullanılıyor:
+
+1. Hava yolu maskesi iskeletleştirilir (tek voksel kalınlığında ağaç).
+2. Her lobun içindeki iskeletten **dallanma noktaları** (26-komşulukta üç ve
+   daha fazla komşusu olan vokseller) çıkarılır; geriye kalan bağlantılı
+   parçaların her biri tek bir bronş dalıdır.
+3. Bu dallar, ağırlık merkezlerinin RAS koordinatı üzerinden k-ortalamalarla
+   lobun segment sayısı kadar gruba toplanır; her dal kendi voksel sayısıyla
+   ağırlıklandırılır.
+4. Lob parankimindeki her voksel **en yakın dal grubuna** atanır (voksel
+   anizotropisi hesaba katılarak mesafe dönüşümüyle).
+
+Grupların S numaralarına eşlenmesi konumsal imzayla yapılır (en yukarıdaki,
+en öndeki, en dış yandaki…) ve greedy'dir: her numaraya en uygun grup atanır,
+atanan grup bir daha kullanılmaz.
+
+### 19.6 Ölçülen sonuç
+
+Sol üst lob rezeksiyonlu test hastasında:
+
+- **18/18 segment** üretildi, uyarı yok
+- Toplam hacim 3075 cm³ — lob toplamıyla **birebir aynı**
+- Lob içi dağılım dengeli, hiçbir segment lobu yutmuyor
+  (sağ alt lob %26/12/18/23/22; S7'nin en küçük olması anatomik olarak doğru)
+- Her segmentin vokselllerinin **%100'ü tek bağlı parçada**
+- Kesit görüntüsünde hilustan dışa açılan kama şekilli bitişik bölgeler
+
+### 19.7 Sahneye bağlanma
+
+Segmentler lobları tam olarak böldüğü için **ayrı bir etiket haritasından**
+üretilirler; lobların etiket hacmine yazsalardı lobları silerlerdi. Mesh
+üretimi aynı `export_all_structures` çağrısıyla, ikinci bir hacim üzerinden
+yapılır.
+
+Renkler lobun ana tonundan türetilir; aynı lobun segmentleri parlaklık
+kaydırmasıyla ayrışır. Varsayılan saydamlık 0,18 — segmentler loblarla aynı
+hacmi kapladığından açıkken sahneyi kapatmasın diye düşük tutuldu; kullanıcı
+Yapılar panelinden tek tek açabilir.
+
+### 19.8 Sınırlar
+
+Sınırlar **yaklaşıktır**. Gerçek segment sınırları intersegmental venlerle
+belirlenir ve BT'de kesin seçilemez. S numaralarının anatomik karşılığı
+konumdan tahmin edilmiştir. **Tanı aracı değildir.**
+
+Çıkarım hasta başına yaklaşık 4 dakika sürer; baskın maliyet lob başına yapılan
+mesafe dönüşümüdür. `configs/config.yaml` içindeki
+`visualization.bronkopulmoner_segmentler` bayrağıyla kapatılabilir.
+
+Kod: `src/analysis/segments.py` · doğrulama: `scripts/segment_dogrula.py`
+
+---
+
+## 20. Tümör karar eşiği
+
+### 20.1 Sorun
+
+Model sistematik olarak **eksik** segmente ediyor: doğrulama setinde tahmin
+edilen tümör voksel sayısının gerçeğe oranı **0,305**. İki sınıflı softmax'ta
+`argmax` almak p > 0,50 demektir ve bu eğilimi düzeltmez.
+
+### 20.2 Eşik taraması
+
+13 hastalık doğrulama setinde, eğitimle aynı bölmeyle (`test_size=0.2`,
+`random_state=42`) tüm eşikler tarandı:
+
+| Eşik | Ortalama Dice |
+|---|---|
+| 0,50 (argmax, eski) | 0,2828 |
+| 0,25 | 0,2972 |
+| 0,10 | 0,3178 |
+| **0,05** | **0,3278** ← tepe |
+| 0,02 | 0,2412 |
+| 0,01 | 0,0925 |
+
+En iyi eşiği aynı sette seçip aynı sette raporlamak iyimser olduğundan
+**leave-one-out** tahmini de hesaplandı: her hasta için eşik diğer 12 hastadan
+seçilip o hastada ölçüldü. Dürüst rakam **0,3135**, net kazanç **+0,0307
+(%+11)**.
+
+### 20.3 Kazancın neden sınırlı olduğu
+
+Sorunun tamamı eşik değil. En iyi eşikte bile hasta bazında Dice **0,009 ile
+0,749** arasında değişiyor ve üç hastada model fiilen hiçbir şey bulamıyor
+(0,009 / 0,058 / 0,147). Eşik düşürmek bulunamayan tümörü bulduramaz; yalnızca
+bulunan ama cimri davranılan bölgeleri genişletir. Buna karşılık bir hastada
+Dice 0,029'dan 0,524'e çıkıyor.
+
+Hasta başına en iyi eşik 0,05 ile 0,75 arasında değişiyor; tek küresel eşik bir
+uzlaşmadır.
+
+Asıl darboğaz **veri azlığıdır**: 63 hastanın 50'siyle eğitilmiş bir 3B U-Net
+aç kalır. Kalıcı çözüm, etiket tanımı bizimkiyle örtüşen bir veri setinin
+(örneğin NSCLC-Radiomics/Lung1, 420 hasta, GTV konturlu) eklenip yeniden
+eğitimdir. LIDC-IDRI'nin 1000 hastası bu iş için uygun değildir: o bir *nodül*
+setidir, dört radyolog bağımsız işaretlemiştir ve nodüllerin önemli kısmı iyi
+huyludur — eklemek veriyi çoğaltmaz, etiketin tanımını değiştirir.
+
+### 20.4 Uygulama
+
+Değer `configs/config.yaml` → `inference.tumor_threshold` ile değiştirilebilir;
+varsayılan 0,05. Yeniden eğitim gerektirmez, yalnızca çıkarım tarafını etkiler.
+0,10 değeri yalnızca 0,01 Dice kaybettirip daha az agresiftir.
+
+Kod: `src/inference/predict_and_visualize.py` · tarama:
+`scripts/esik_taramasi.py`
 
 ---
 
