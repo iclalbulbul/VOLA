@@ -1484,6 +1484,18 @@ Değer `configs/config.yaml` → `inference.tumor_threshold` ile değiştirilebi
 varsayılan 0,05. Yeniden eğitim gerektirmez, yalnızca çıkarım tarafını etkiler.
 0,10 değeri yalnızca 0,01 Dice kaybettirip daha az agresiftir.
 
+**Uçtan uca doğrulandı.** Tam çözünürlüklü çıkarım hattında bir doğrulama
+hastasında ölçüm:
+
+| Eşik | Tahmin edilen tümör vokseli |
+|---|---|
+| 0,50 (eski `argmax`) | 692 |
+| 0,05 (yeni varsayılan) | 12.418 |
+| **Gerçek maske** | **27.311** |
+
+Eski davranış gerçek hacmin %2,5'ini, yeni eşik %45'ini üretiyor. Eksik
+segmentasyon tamamen çözülmedi ama büyüklük mertebesi değişti.
+
 Kod: `src/inference/predict_and_visualize.py` · tarama:
 `scripts/esik_taramasi.py`
 
