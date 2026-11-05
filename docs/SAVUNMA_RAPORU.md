@@ -534,12 +534,17 @@ Bu bölümdeki değerlerin tamamı gerçek çalıştırmalardan alınmıştır.
 
 | | |
 |---|---|
-| **Doğrulama Dice** | **0,283** |
+| Doğrulama Dice (`argmax`, ilk ölçüm) | 0,283 |
+| **Doğrulama Dice (karar eşiği düzeltildikten sonra)** | **0,314** |
 | Hasta sayısı | 13 |
 | Ölçüm süresi | 79 sn (RTX 4070) |
 
 **Bu skor düşüktür ve olduğu gibi raporlanmaktadır.** Literatürde Task06_Lung
 için tipik olarak 0,5–0,7 bandı bildirilir.
+
+İlk ölçümden sonra hatanın **sistematik az-tahmin** olduğu görüldü (aşağıda)
+ve karar eşiği taranarak düzeltildi; 0,314 değeri leave-one-out ile hesaplanan
+dürüst rakamdır. Ayrıntı: §D.2.1.
 
 #### Hata örüntüsü — sistematik az-tahmin
 
@@ -595,6 +600,36 @@ buluyor ama sınırlarını fazla dar çiziyor; bazı vakalarda hiç bulamıyor.
 > Bu adım yanlış pozitifleri azaltır, dolayısıyla uygulamadaki pratik sonuç
 > bu skordan farklı olabilir — ancak az-tahmin sorununu düzeltmez.
 
+#### D.2.1 Karar eşiği düzeltmesi
+
+Sistematik az-tahmin, iki sınıflı softmax'ta `argmax` almanın p > 0,50 demek
+olmasından kaynaklanıyordu. Tüm eşikler tarandı (aynı 13 hasta, aynı ayrım):
+
+| Eşik | Ortalama Dice |
+|---|---|
+| 0,50 (`argmax`, eski) | 0,2828 |
+| 0,25 | 0,2972 |
+| 0,10 | 0,3178 |
+| **0,05** | **0,3278** ← tepe |
+| 0,02 | 0,2412 |
+| 0,01 | 0,0925 |
+
+En iyi eşiği aynı sette seçip aynı sette raporlamak iyimser olacağından
+**leave-one-out** tahmini hesaplandı: her hasta için eşik diğer 12 hastadan
+seçilip o hastada ölçüldü. Dürüst rakam **0,3135**, net kazanç **+0,0307
+(%11)**.
+
+Düzeltme yeniden eğitim gerektirmedi; yalnızca çıkarım tarafını etkiliyor ve
+`configs/config.yaml` → `inference.tumor_threshold` ile değiştirilebiliyor.
+
+**Kazanç neden sınırlı.** Sorunun tamamı eşik değil: en iyi eşikte bile hasta
+bazında Dice 0,009 ile 0,749 arasında ve üç hastada model fiilen hiçbir şey
+bulamıyor. Eşik düşürmek bulunamayan tümörü bulduramaz, yalnızca bulunan ama
+cimri davranılan bölgeleri genişletir. Hasta başına en iyi eşik 0,05 ile 0,75
+arasında değişiyor; tek küresel eşik bir uzlaşmadır (§F.11).
+
+---
+
 ### D.3 Uçtan uca başarım
 
 Ölçüm makinesi: NVIDIA RTX 4070 Laptop (8 GB VRAM), 32 GB RAM, 24 fiziksel
@@ -640,6 +675,79 @@ gerekmiyor, 4 GB'lık bir kart fazlasıyla yeterli.
 | Vendor (Three.js) | 1,3 MB |
 | Git commit | 26 |
 | Dağıtım paketi | 819 MB (ZIP) / 3,0 GB (açık) |
+
+---
+
+### D.6 Lob segmentasyonu makullük denetimi
+
+Rezeksiyon geçirmiş bir hastada TotalSegmentator çıkarılmış sol üst lobu var
+gibi gösterdi. Bunu yakalayacak bir denetim kuruldu; yoğunluk ve fissür
+tabanlı iki yöntem ölçümle elendi (§C.10), kabul edilen yöntem hacim oranı
+oldu.
+
+Her lob kendi **ölçülen** dağılımına göre z-skoruyla değerlendirilir.
+Kalibrasyon 14 rezeksiyonsuz hastadan hesaplandı:
+
+| Lob | ölçülen oran | std |
+|---|---|---|
+| Sağ üst | %22,8 | 3,0 |
+| Sağ orta | %9,8 | 2,0 |
+| Sağ alt | %21,5 | 4,4 |
+| Sol üst | %25,3 | 4,0 |
+| Sol alt | %20,6 | 4,4 |
+| **Sol akciğer payı** | **%45,9** | **2,1** |
+
+**İlk eşik yanlıştı ve ölçümle düzeltildi.** Literatürden alınan beklenen
+orandan %40 sapma kuralı 20 rezeksiyonsuz hastada **3 yanlış alarm** verdi
+(%15). z = 3 eşiğinde:
+
+| | Sonuç |
+|---|---|
+| 14 kontrol hastası | **0 işaretleme** |
+| Test hastası, sol üst lob | işaretlendi, z = −3,1 |
+| Test hastası, sol taraf oranı | işaretlendi, z = −4,7 |
+
+### D.7 Bronkopulmoner segmentler
+
+Yedi hastada (1 test + 6 kontrol) **hepsinde 18/18 segment** üretildi, hiç
+uyarı çıkmadı.
+
+| Hasta | Segment | Lob başına dal | Hacim payı | Bütünlük | Süre |
+|---|---|---|---|---|---|
+| test hastası | 18/18 | 58, 21, 37, 12, 37 | — | %100 | 249 sn |
+| lung_001 | 18/18 | 75, 40, 120, 74, 89 | %15–66 | ≥%99,7 | 955 sn |
+| lung_003 | 18/18 | 45, 22, 76, 57, 66 | %13–68 | %100 | 910 sn |
+| lung_004 | 18/18 | 55, 25, 74, 58, 77 | %11–60 | %100 | 462 sn |
+| lung_005 | 18/18 | 48, 24, 47, 60, 18 | %6–70 | ≥%99,1 | 377 sn |
+| lung_006 | 18/18 | 50, 33, 61, 79, 86 | %13–56 | ≥%99,8 | 614 sn |
+| lung_009 | 18/18 | 45, 10, 45, 45, 49 | %10–71 | ≥%94,0 | 363 sn |
+
+Dal sayıları gereken 3/2/5/4/4'ün her hastada kat kat üstünde kaldı.
+
+**Bu rakamlar tutarlılık gösterir, doğruluk değil.** Segment etiketli referans
+veri olmadığı için üretilen sınırların gerçek sınırlara ne kadar yakın olduğu
+ölçülemedi (§F.9).
+
+### D.8 Tümör maskesi temizleme
+
+Karar eşiği 0,05'e indirilince yanlış pozitifler arttı: bir hastada 3 bileşen
+yerine 31 bileşen, 20'si 20 vokselden küçük, tahminin %19,6'sı akciğer dışında.
+Kodda temizleme fonksiyonu vardı ama **yalnızca komut satırı yolunda**
+çağrılıyordu; uygulamanın 3B sahne yolu onu hiç kullanmıyordu.
+
+Temizleme sahne kurulumuna eklendi ve TotalSegmentator'ın lob maskeleri
+kullanıldı:
+
+| Varyant | Voksel | Dice |
+|---|---|---|
+| Ham (temizlik yok) | 12.418 | 0,1046 |
+| Sadece <20 voksel bileşen eleme | 12.379 | 0,1047 |
+| **Lob maskesi + bileşen eleme** | **6.343** | **0,1235** |
+
+Gerçek tümörün %89,7'si lob maskesi içinde, 3 iterasyon genişletmeyle %97'si.
+
+Bu hasta eşik düzeltmesinin değerini de gösteriyor: `argmax` ile Dice tam
+**0,0000** iken, eşik 0,05 ile 0,108, temizlemeyle 0,1235.
 
 ---
 

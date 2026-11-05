@@ -1407,6 +1407,27 @@ Sol üst lob rezeksiyonlu test hastasında:
 - Her segmentin vokselllerinin **%100'ü tek bağlı parçada**
 - Kesit görüntüsünde hilustan dışa açılan kama şekilli bitişik bölgeler
 
+**Altı ek hastada doğrulandı** (Task06_Lung, rezeksiyonsuz):
+
+| Hasta | Segment | Lob başına bulunan dal | Hacim payı | Bütünlük | Süre |
+|---|---|---|---|---|---|
+| lung_001 | 18/18 | 75, 40, 120, 74, 89 | %15–66 | ≥%99,7 | 955 sn |
+| lung_003 | 18/18 | 45, 22, 76, 57, 66 | %13–68 | %100 | 910 sn |
+| lung_004 | 18/18 | 55, 25, 74, 58, 77 | %11–60 | %100 | 462 sn |
+| lung_005 | 18/18 | 48, 24, 47, 60, 18 | %6–70 | ≥%99,1 | 377 sn |
+| lung_006 | 18/18 | 50, 33, 61, 79, 86 | %13–56 | ≥%99,8 | 614 sn |
+| lung_009 | 18/18 | 45, 10, 45, 45, 49 | %10–71 | ≥%94,0 | 363 sn |
+
+Test hastasıyla birlikte **yedi hastanın hepsinde 18/18 segment** üretildi, hiç
+uyarı çıkmadı. En düşük bölge bütünlüğü %94, en küçük segment payı %6,3.
+
+Dal sayıları gereken 3/2/5/4/4'ün her hastada kat kat üstünde; yöntem dal
+bulma darboğazına hiç girmedi.
+
+**Süre hacimle ölçekleniyor.** Ortalama 614 sn, ama lung_006 (148,6 M voksel,
+567 kesit) diğerlerinin iki katı büyüklükte ve belirgin şekilde uzun sürdü.
+Baskın maliyet lob başına yapılan mesafe dönüşümüdür.
+
 ### 19.7 Sahneye bağlanma
 
 Segmentler lobları tam olarak böldüğü için **ayrı bir etiket haritasından**

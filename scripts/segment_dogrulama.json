@@ -1,0 +1,110 @@
+[
+  {
+    "hasta": "lung_001",
+    "hata": null,
+    "segment_sayisi": 18,
+    "dal_sayisi": {
+      "lung_upper_lobe_right": 75,
+      "lung_middle_lobe_right": 40,
+      "lung_lower_lobe_right": 120,
+      "lung_upper_lobe_left": 74,
+      "lung_lower_lobe_left": 89
+    },
+    "en_kucuk_pay": 0.15496227234767643,
+    "en_buyuk_pay": 0.6551559907344089,
+    "en_dusuk_butunluk": 0.9973259897828863,
+    "toplam_cm3": 3865.548521900177,
+    "uyarilar": [],
+    "sure_sn": 955
+  },
+  {
+    "hasta": "lung_003",
+    "hata": null,
+    "segment_sayisi": 18,
+    "dal_sayisi": {
+      "lung_upper_lobe_right": 45,
+      "lung_middle_lobe_right": 22,
+      "lung_lower_lobe_right": 76,
+      "lung_upper_lobe_left": 57,
+      "lung_lower_lobe_left": 66
+    },
+    "en_kucuk_pay": 0.13162440515200857,
+    "en_buyuk_pay": 0.6815033332466083,
+    "en_dusuk_butunluk": 0.9996241768092956,
+    "toplam_cm3": 6471.503749698506,
+    "uyarilar": [],
+    "sure_sn": 910
+  },
+  {
+    "hasta": "lung_004",
+    "hata": null,
+    "segment_sayisi": 18,
+    "dal_sayisi": {
+      "lung_upper_lobe_right": 55,
+      "lung_middle_lobe_right": 25,
+      "lung_lower_lobe_right": 74,
+      "lung_upper_lobe_left": 58,
+      "lung_lower_lobe_left": 77
+    },
+    "en_kucuk_pay": 0.11381834896409346,
+    "en_buyuk_pay": 0.6032067275544452,
+    "en_dusuk_butunluk": 0.9999288784366532,
+    "toplam_cm3": 6052.638003422307,
+    "uyarilar": [],
+    "sure_sn": 462
+  },
+  {
+    "hasta": "lung_005",
+    "hata": null,
+    "segment_sayisi": 18,
+    "dal_sayisi": {
+      "lung_upper_lobe_right": 48,
+      "lung_middle_lobe_right": 24,
+      "lung_lower_lobe_right": 47,
+      "lung_upper_lobe_left": 60,
+      "lung_lower_lobe_left": 18
+    },
+    "en_kucuk_pay": 0.06283438631098043,
+    "en_buyuk_pay": 0.7011780386170396,
+    "en_dusuk_butunluk": 0.9908435756947529,
+    "toplam_cm3": 3898.8987536430354,
+    "uyarilar": [],
+    "sure_sn": 377
+  },
+  {
+    "hasta": "lung_006",
+    "hata": null,
+    "segment_sayisi": 18,
+    "dal_sayisi": {
+      "lung_upper_lobe_right": 50,
+      "lung_middle_lobe_right": 33,
+      "lung_lower_lobe_right": 61,
+      "lung_upper_lobe_left": 79,
+      "lung_lower_lobe_left": 86
+    },
+    "en_kucuk_pay": 0.1315559884914742,
+    "en_buyuk_pay": 0.5645133240053438,
+    "en_dusuk_butunluk": 0.9978636595212713,
+    "toplam_cm3": 5441.048196184699,
+    "uyarilar": [],
+    "sure_sn": 614
+  },
+  {
+    "hasta": "lung_009",
+    "hata": null,
+    "segment_sayisi": 18,
+    "dal_sayisi": {
+      "lung_upper_lobe_right": 45,
+      "lung_middle_lobe_right": 10,
+      "lung_lower_lobe_right": 45,
+      "lung_upper_lobe_left": 45,
+      "lung_lower_lobe_left": 49
+    },
+    "en_kucuk_pay": 0.09615689954405385,
+    "en_buyuk_pay": 0.7112266583242538,
+    "en_dusuk_butunluk": 0.9401172998617804,
+    "toplam_cm3": 6061.427292656944,
+    "uyarilar": [],
+    "sure_sn": 363
+  }
+]
