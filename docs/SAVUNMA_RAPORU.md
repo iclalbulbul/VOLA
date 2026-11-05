@@ -447,6 +447,69 @@ bu bir kayıp değil, kazanç.
 
 ---
 
+### C.10 Lob denetimi için yoğunluk ve fissür testleri — ikisi de elendi
+
+Rezeksiyon geçirmiş bir hastada olmayan lobun var gibi gösterildiğini fark
+edince (§D.6), bunu otomatik yakalayacak bir denetim aradık. İki yöntem
+denendi, ikisi de **ölçümle** elendi.
+
+**Yoğunluk (HU) testi.** Beklenti: uydurma lob ameliyat boşluğunun üstüne
+oturur, ortalama HU'su 0'a yaklaşır. Ölçüm: beş lobun da ortalaması
+−685…−774 HU, havalı voksel oranı %92'nin üstünde — hepsi normal parankim
+değerinde. Sebep anlaşıldı: **ağ boşluğu boyamıyor, komşu lobun gerçek
+dokusunu çalıyor.** Maske sahici parankim üstünde oturduğu için yoğunluk
+testi hiçbir şey yakalayamıyor.
+
+**Fissür testi.** Beklenti: gerçek lob sınırında fissür çizgisi HU yükselişi
+yaratır, uydurma sınırda yaratmaz. Ölçüm: sağ akciğerin **gerçek** major
+fissüründe yükseliş **+0 HU**. Yani test, doğru olduğunu bildiğimiz bir
+sınırda bile sinyal vermedi. 1,25 mm kesit kalınlığı ve STANDARD çekirdekte
+fissür, kısmi hacim etkisiyle ortalamanın içinde kayboluyor.
+
+**Bu ikinci sonuç metodolojik olarak önemlidir:** pozitif kontrolü geçemeyen
+bir test geçersizdir. Sonuç "uydurma sınırda fissür yok" diye yorumlanıp
+yöntem kabul edilseydi, aslında hiçbir şey ölçmeyen bir denetim eklemiş
+olurduk.
+
+Üçüncü bir yol olarak cerrahi zımba arandı (metal, HU > 1800). Akciğer içinde
+bulunamadı; yüksek HU kümelerinin tamamı omuz/boyun seviyesinde damar
+kontrastı ve ışın sertleşmesi artefaktıydı. Zımba bulunması güçlü kanıttır
+ama bulunmaması rezeksiyonu dışlamaz, dolayısıyla tek başına denetim olamaz.
+
+**Kabul edilen yöntem** hacim oranı oldu (§D.6).
+
+---
+
+### C.11 Segmentleri ağaç yürüyüşüyle bölme — üç varyant, üçü de elendi
+
+Bronkopulmoner segmentleri (§D.7) üretirken ilk tasarım, bronş ağacında lober
+bronştan başlayıp dallanma noktalarından aşağı yürüyerek ağacı doğrudan n alt
+ağaca bölmekti. Anatomik olarak en doğrudan karşılık buydu. Üç varyantı da
+gerçek hastada ölçülerek elendi.
+
+**1. "En kalın dalı böl".** Her adımda alt ağacı en büyük olan kök seçilip
+bölünüyordu. Sonuç: her adımda bir dev bir cüce alt ağaç çıkıyor. Dev alt
+ağacın iskeleti lobun tamamını kat ettiği için en-yakın-dal ataması hacmin
+%90'ını ona veriyordu. Ölçüm: sağ alt lobda S6 **689 cm³**, S7 ve S8 **boş**.
+
+**2. Kuşak sırasına (FIFO) göre bölme.** Segmental bronşlar lober bronştan
+birbirine yakın derinlikte ayrıldığı için kuşak sırası anatomiye daha uygundu.
+Üst lobları düzeltti (sağ üst %41/39/20 oldu) ama alt loblarda aynı kaldı:
+yürüyüş alt loblarda yalnızca 1–3 dal üretebiliyordu.
+
+**3. Yürüyüşü lob maskesiyle sınırlama.** Dalların komşu loba taşmasını
+engellemek için yürüyüş lob içindeki iskeletle sınırlandı. **Daha kötü sonuç
+verdi:** hiler segmental bronşlar parankim maskesinin dışında, mediastinal
+olukta seyrettiği için bağlantı kopuyor ve sağ alt lob tamamen boş çıkıyordu.
+
+**Vazgeçme kararı neye dayandı.** Teşhis amaçlı ayrı bir ölçüm yapıldı:
+dallanma noktaları kesilip kalan bağlantılı parçalar sayıldığında lob başına
+58/21/37/12/37 dal bulunuyordu — gereken 3/2/5/4/4'ün kat kat üstü. Yani
+dallar **vardı**, sorun onlara ağaç yürüyüşüyle ulaşmaktı. Bunun üzerine
+yürüyüş tamamen bırakıldı ve doğrudan ayrıştırmaya geçildi (§D.7).
+
+---
+
 ## D. Ölçülen Sonuçlar
 
 Bu bölümdeki değerlerin tamamı gerçek çalıştırmalardan alınmıştır.
@@ -731,6 +794,46 @@ değildir.
 
 ---
 
+### F.9 Segment sınırları yaklaşıktır
+
+Bronkopulmoner segment sınırları hava yolu dallanmasından türetilir. Gerçek
+sınırlar intersegmental venlerle belirlenir ve BT'de çıplak gözle de kesin
+seçilemez — göğüs cerrahisi pratiğinde de yaklaşık çizilir, danışmanımız bunu
+açıkça belirtti.
+
+Ayrıca S numaralarının anatomik karşılığı **konumdan tahmin edilmiştir**
+(en yukarıdaki, en öndeki, en dış yandaki). Gerçek anatomik kimlik bronşun
+çıkış sırasıyla belirlenir. Apikal/posterior gibi isimler yerine S numarası
+kullanılmasının sebebi tam da budur: yanlış isimlendirme riskini üstlenmemek.
+
+Doğrulama 7 hastada yapıldı (1 test + 6 kontrol). Bu sayı, yöntemin çalıştığını
+gösterir ama doğruluğunu kanıtlamaz: **elimizde segment etiketli referans veri
+yok**, dolayısıyla üretilen sınırların gerçek sınırlara ne kadar yakın olduğu
+ölçülemedi. Ölçebildiğimiz şeyler yalnızca tutarlılık göstergeleridir — segment
+sayısı, hacim dengesi, bölge bütünlüğü.
+
+### F.10 Lob denetimi kalibrasyonu 14 hastaya dayanıyor
+
+Lob hacim denetiminin eşiği (§D.6) 14 hastadan hesaplanan ortalama ve standart
+sapmaya dayanır. Bu sayıda standart sapma tahminleri oynaktır. Kontrol grubu
+tek veri setinden (Task06_Lung) geliyor ve hepsi tümörlü hasta.
+
+Denetim bir **tanı değildir**. Tümör ve atelektazi de lob hacmini
+değiştirebileceğinden, işaretlenen her lob rezeksiyon anlamına gelmez; uyarı
+metni üç olasılığı birlikte anar.
+
+### F.11 Karar eşiği tek küresel değerdir
+
+Tümör karar eşiği (§D.2) doğrulama setinde taranarak seçildi, ancak hasta
+başına en iyi eşik **0,05 ile 0,75 arasında** değişiyor. Tek bir küresel eşik
+bu dağılımın ortalamasına yapılan bir uzlaşmadır; bazı hastalarda belirgin
+şekilde yanlış kalacaktır.
+
+Eşik düşürmenin kazancı da sınırlıdır: en iyi eşikte bile hasta bazında Dice
+0,009 ile 0,749 arasında ve üç hastada model fiilen hiçbir şey bulamıyor.
+Eşik bulunamayan tümörü bulduramaz. Asıl darboğaz veri azlığıdır (§G).
+
+
 ## G. Gelecek Çalışma
 
 Öncelik sırasına göre:
@@ -866,6 +969,75 @@ değerini doğrudan belirleyen bir ayardır.
    platformun kısıtlarını **projenin başında ölçmek** gerektiğidir.
 
 ---
+
+### H.11 "Model olmayan bir lobu nasıl çizdi? Bu bir hata değil mi?"
+
+Hata değil, kullanılan modelin yapısal sınırı — ve bunu biz tespit edip
+belgeledik.
+
+TotalSegmentator'ın altındaki nnU-Net her vokseli beş lob sınıfından birine
+atayan bir sınıflandırıcıdır; **"burada lob yok" diyebileceği bir çıktı sınıfı
+yoktur.** Eğitim verisi neredeyse tamamen sağlam anatomiden oluşur. Lobektomi
+sonrası kalan akciğer genişleyip boşluğu doldurur; ağ bu genişlemiş *gerçek*
+dokunun bir kısmını çıkarılmış lobun etiketiyle işaretler.
+
+Bizim boru hattımız durumu ağırlaştırıyordu: marching cubes + Taubin
+yumuşatma hatalı etiketi pürüzsüz, kendinden emin görünen bir yüzeye
+çeviriyordu.
+
+Çözüm olarak lob hacim denetimi eklendi (§D.6): her lob kendi ölçülen
+dağılımına göre z-skoruyla değerlendirilir, sapma varsa kullanıcı uyarılır ve
+uyarı PDF rapora girer. 14 kontrol hastasında sıfır yanlış alarm verirken
+rezeksiyonlu hastayı yakalıyor.
+
+Bu bulgu projenin zayıflığı değil, kalite güvencesi tarafıdır: sistemin nerede
+güvenilmez olduğunu ölçüp kullanıcıya söylüyoruz.
+
+### H.12 "Segment sınırlarınızın doğru olduğunu nereden biliyorsunuz?"
+
+Bilmiyoruz — ve bunu açıkça söylüyoruz.
+
+Segment etiketli public bir referans veri seti bulunmadığı için üretilen
+sınırların gerçek sınırlara ne kadar yakın olduğu **ölçülemedi**. Elimizdeki
+doğrulama tutarlılık göstergeleriyle sınırlı: 7 hastada 18/18 segment
+üretildi, segment hacimleri toplamı lob hacimleriyle birebir uyuştu, her
+segmentin voksellerinin %100'ü tek bağlı parçada çıktı ve lob içi dağılım
+dengeli kaldı.
+
+Yöntemin anatomik dayanağı sağlamdır: her bronkopulmoner segment kendisini
+havalandıran segmental bronşla tanımlanır ve biz bölünmeyi doğrudan hastanın
+kendi bronş dallanmasından çıkarıyoruz. Ama sınırların yaklaşık olduğu,
+literatürdeki tam otomatik olmayan çözümlerle (Chen ve ark.) tutarlı bir
+gerçektir; göğüs cerrahisi danışmanımız da klinik pratikte sınırların yaklaşık
+çizildiğini belirtti.
+
+Çıktı arayüzde ve raporda "yaklaşık" olarak etiketlenir, tanısal kullanım için
+olmadığı yazılıdır.
+
+### H.13 "Dice 0,28 çok düşük. Bunu düzeltmek için ne yaptınız?"
+
+Önce sebebini ölçtük. Model **sistematik olarak eksik** segmente ediyordu:
+tahmin edilen tümör voksel sayısının gerçeğe oranı 0,305. Bu rastgele bir hata
+değil, tek yönlü bir eğilim.
+
+Karar eşiğini taradık (13 hasta, eğitimle aynı ayrım). `argmax` iki sınıflı
+softmax'ta p > 0,50 demektir; eşiği 0,05'e indirince ortalama Dice 0,2828 →
+0,3278 çıktı. En iyi eşiği aynı sette seçip aynı sette raporlamak iyimser
+olacağından leave-one-out tahmini de hesapladık: **dürüst rakam 0,3135, net
+kazanç +0,0307 (%11).** Bu düzeltme yeniden eğitim gerektirmedi, yalnızca
+çıkarım tarafını etkiledi.
+
+Kazancın sınırlı kalmasının sebebini de ölçtük: en iyi eşikte bile hasta
+bazında Dice 0,009 ile 0,749 arasında ve üç hastada model fiilen hiçbir şey
+bulamıyor. Eşik düşürmek bulunamayan tümörü bulduramaz.
+
+Asıl darboğaz veri azlığıdır: 63 hastanın 50'siyle eğitilen bir 3B U-Net aç
+kalır. Kalıcı çözüm, etiket tanımı bizimkiyle örtüşen bir veri setinin
+eklenmesidir — örneğin NSCLC-Radiomics/Lung1 (420 hasta, GTV konturlu).
+LIDC-IDRI'nin 1000 hastası bu iş için uygun değildir: o bir *nodül* setidir,
+dört radyolog bağımsız işaretlemiştir ve nodüllerin önemli kısmı iyi huyludur;
+eklemek veriyi çoğaltmaz, etiketin tanımını değiştirir.
+
 
 ## Sorumluluk Notu
 
