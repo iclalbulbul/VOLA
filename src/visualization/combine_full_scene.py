@@ -12,6 +12,52 @@ from src.inference.predict_and_visualize import predict_full_resolution
 from src.visualization.mesh_export import export_all_structures
 
 
+def _tumor_maskesini_temizle(tumor_mask, lob_birlesimi, min_bilesen: int = 20):
+    """Tümör tahminini akciğer dışı ve gürültü bileşenlerinden arındırır.
+
+    NEDEN BURADA: Karar eşiği argmax'tan (p>0,50) 0,05'e indirildi; bu, eksik
+    segmentasyonu belirgin biçimde düzeltiyor ama yanlış pozitif sayısını da
+    artırıyor. Gerçek bir hastada ölçüldü:
+
+        eşik 0,50 ->    692 voksel,  3 bileşen,  0 tanesi <20 voksel
+        eşik 0,05 -> 12.418 voksel, 31 bileşen, 20 tanesi <20 voksel
+
+    Kodda zaten bir temizleme fonksiyonu vardı (predict_and_visualize.
+    postprocess_tumor_mask) ama yalnızca komut satırı yolunda çağrılıyordu;
+    uygulamanın 3B sahne yolu onu hiç kullanmıyordu, yani bu çöp doğrudan
+    sahneye giriyordu.
+
+    Akciğer maskesi olarak kaba HU eşiği yerine TotalSegmentator'ın lob
+    maskeleri kullanılıyor -- burada zaten yüklü ve çok daha doğru. Tümör
+    plevraya dayanabildiği için birleşim hafifçe genişletilir.
+    """
+    from scipy import ndimage
+
+    if lob_birlesimi is None:
+        return tumor_mask
+
+    temiz = tumor_mask.copy()
+    once = int((temiz == 1).sum())
+
+    akciger = ndimage.binary_dilation(lob_birlesimi, iterations=3)
+    temiz[~akciger] = 0
+    disarida = once - int((temiz == 1).sum())
+
+    etiket, n = ndimage.label(temiz == 1)
+    atilan = 0
+    if n:
+        boy = ndimage.sum(temiz == 1, etiket, range(1, n + 1))
+        for i, b in enumerate(boy):
+            if b < min_bilesen:
+                temiz[etiket == (i + 1)] = 0
+                atilan += 1
+
+    sonra = int((temiz == 1).sum())
+    print(f"Tümör temizlendi: {once:,} -> {sonra:,} voksel "
+          f"(akciğer dışı {disarida:,}; {atilan} küçük bileşen atıldı)")
+    return temiz
+
+
 def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, device, model=None):
     tumor_mask, spacing, model = predict_full_resolution(cfg, image_path, device, model)
 
@@ -36,6 +82,7 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
     opacities["tumor"] = 1.0
 
     combined, ref_shape, structures_cfg = None, None, {}
+    lob_birlesimi = None
 
     for i, (name, fname) in enumerate(totalseg_files.items(), start=1):
         mask = nib.load(os.path.join(totalseg_output_dir, fname)).get_fdata().astype(bool)
@@ -46,11 +93,14 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
             print(f"[UYARI] {name} boyutu uyuşmuyor ({mask.shape} != {ref_shape}), atlanıyor.")
             continue
         combined[mask] = i
+        if "lobe" in name:
+            lob_birlesimi = mask if lob_birlesimi is None else (lob_birlesimi | mask)
         structures_cfg[name] = {"label_value": i, "color": colors[name], "opacity": opacities[name]}
 
     tumor_label = len(totalseg_files) + 1
     print(f"Tümör maskesi boyutu: {tumor_mask.shape}, referans boyut: {ref_shape}")
     if tumor_mask.shape == ref_shape:
+        tumor_mask = _tumor_maskesini_temizle(tumor_mask, lob_birlesimi)
         combined[tumor_mask == 1] = tumor_label
         structures_cfg["tumor"] = {"label_value": tumor_label, "color": colors["tumor"], "opacity": opacities["tumor"]}
         print("Tümör başarıyla sahneye hizalandı.")
