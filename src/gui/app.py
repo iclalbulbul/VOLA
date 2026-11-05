@@ -44,6 +44,35 @@ def _konsolu_utf8_yap():
 
 _konsolu_utf8_yap()
 
+# Yapı adlarının panelde görünen Türkçe karşılıkları. Ham adlar
+# (lung_upper_lobe_right, segment_sag_S1) tablo sütununda hem okunmuyor hem
+# de dar sütunda kırpılıyordu.
+YAPI_GORUNEN_AD = {
+    "lung_upper_lobe_right": "Sağ üst lob",
+    "lung_middle_lobe_right": "Sağ orta lob",
+    "lung_lower_lobe_right": "Sağ alt lob",
+    "lung_upper_lobe_left": "Sol üst lob",
+    "lung_lower_lobe_left": "Sol alt lob",
+    "airway": "Hava yolu",
+    "artery": "Arter",
+    "vein": "Ven",
+    "tumor": "Tümör",
+}
+
+
+def yapi_gorunen_ad(ad: str) -> str:
+    """Ham yapı adını panelde gösterilecek metne çevirir."""
+    if ad in YAPI_GORUNEN_AD:
+        return YAPI_GORUNEN_AD[ad]
+    if ad.startswith("segment_"):
+        # segment_sag_S1 -> "Sağ S1", segment_sol_S1_2 -> "Sol S1+2"
+        parcalar = ad.split("_", 2)
+        if len(parcalar) == 3:
+            taraf = "Sağ" if parcalar[1] == "sag" else "Sol"
+            return f"{taraf} {parcalar[2].replace('_', '+')}"
+    return ad
+
+
 APP_TITLE = "VOLA"
 APP_SUBTITLE = "AI & 3D Respiratory Simulation"
 
@@ -1574,7 +1603,7 @@ class LungViewerApp(QMainWindow):
             self.structure_table.insertRow(row_index)
             self.structure_table.setRowHeight(row_index, 42)
 
-            name_item = QTableWidgetItem(name)
+            name_item = QTableWidgetItem(yapi_gorunen_ad(name))
             name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
             self.structure_table.setItem(row_index, 0, name_item)
 
