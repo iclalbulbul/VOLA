@@ -14,9 +14,11 @@ VOLA, akciğer bilgisayarlı tomografi görüntülerini alıp:
 
 1. Derin öğrenme ile **tümörü otomatik tespit eder**
 2. Akciğer loblarını, hava yolunu, arter ve venleri **segmente eder**
-3. Hepsini **tek bir etkileşimli 3B sahnede** birleştirir
-4. Tümörün **hacmini, çapını ve bulunduğu lobu ölçer**
-5. Sonuçları **PDF rapor** olarak çıkarır
+3. Akciğeri **bronkopulmoner segmentlere** ayırır (sağ 10, sol 8)
+4. Hepsini **tek bir etkileşimli 3B sahnede** birleştirir
+5. Tümörün **hacmini, çapını ve bulunduğu lobu ölçer**
+6. Lob segmentasyonunun **makul olup olmadığını denetler** ve şüpheliyse uyarır
+7. Sonuçları **PDF rapor** olarak çıkarır
 
 Kurulum gerektirmeyen bir masaüstü uygulamasıdır.
 
@@ -54,12 +56,15 @@ Tümör tahmini, MONAI `Invertd` ile orijinal BT koordinat uzayına geri
 
 **3B Görselleştirme**
 - Yarı saydam loblar içinde damar ağacı, hava yolu ve tümör
+- Bronkopulmoner segmentler (S1–S10 sağ, S1–S10 sol; lingula sol üst lobda)
 - Yapı bazında görünürlük / saydamlık / renk denetimi
 - Kesit düzlemi ile modeli kesip içine bakma
 - Sürüklenebilir, ayrılabilir panel sistemi (düzen kaydedilir)
 
 **Ölçüm ve Raporlama**
 - Tümör hacmi (cm³), en büyük çap (mm), anatomik konum, odak sayısı
+- Lob hacim denetimi: rezeksiyon/atelektazi gibi durumlarda segmentasyonun
+  güvenilmez olduğunu ölçüp uyarır
 - Kullanıcının seçtiği açılardan görünüm yakalama
 - Otomatik PDF rapor
 
@@ -162,6 +167,18 @@ vendor'lanarak eklendi ve uygulama internetsiz çalışıyor.
 yazınca içlerindeki damar ve tümör gizleniyordu; saydam materyallerde
 `depthWrite` kapatıldı.
 
+**Olmayan lobu çizen model.** Rezeksiyon geçirmiş bir hastada TotalSegmentator
+çıkarılmış lobu var gibi gösterdi. Sebep nnU-Net'in yapısı: her vokseli bir
+sınıfa atamak zorunda, "burada lob yok" diyemiyor. Yoğunluk ve fissür tabanlı
+iki denetim denendi, ikisi de ölçümle elendi; kabul edilen yöntem hacim oranı
+denetimi oldu (14 kontrol hastasında sıfır yanlış alarm).
+
+**Segment sınırları.** Bronkopulmoner segmentler hastanın kendi bronş
+dallanmasından türetilir: hava yolu iskeletleştirilir, dallanma noktalarından
+kesilen parçalar bronş dalı sayılır, dallar lobun segment sayısı kadar gruba
+toplanır ve parankim en yakın gruba atanır. Sınırlar yaklaşıktır — gerçek
+sınırlar intersegmental venlerle belirlenir ve BT'de kesin seçilemez.
+
 **GPU bellek yönetimi.** 3B U-Net çıkarımı GPU belleğini ayırıyor ve PyTorch
 bunu sürücüye iade etmiyordu; ardından görüntüleyici aynı GPU'dan bellek
 isteyince arayüz kilitleniyordu. Analiz sonrası `empty_cache()` çağrılıyor ve
@@ -179,6 +196,10 @@ dahil etmek ve PyInstaller ile yalnızca küçük bir başlatıcı derlemek oldu
 - CPU sürümünde segmentasyon yavaştır (hasta başına 10–30 dk)
 - İlk çalıştırmada TotalSegmentator model ağırlıklarını indirir (~1–2 GB)
 - VR yalnızca dış tarayıcıda çalışır (Chromium 83 WebXR desteklemiyor)
+- Segment sınırları yaklaşıktır ve referans veri olmadığı için doğrulukları
+  ölçülemedi; yalnızca tutarlılık göstergeleri doğrulandı
+- Tümör segmentasyonu eksik kalıyor (doğrulama Dice 0,31); asıl sebep eğitim
+  verisinin azlığı (63 hasta)
 - Mac/Linux paketleri henüz üretilmedi (PyInstaller çapraz derleme yapamıyor)
 
 ---
