@@ -66,7 +66,8 @@ def predict_single_patient(cfg: dict, patient_id: str, device: torch.device):
     with torch.no_grad():
         output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
 
-    tumor_mask = torch.argmax(output, dim=1)[0].cpu().numpy().astype(np.uint8)
+    olasilik = torch.softmax(output, dim=1)[0, 1].cpu().numpy()
+    tumor_mask = _maskeye_cevir(olasilik, _tumor_esigi(cfg))
     image_np = data["image"][0].numpy()
     spacing = data["image"].meta["pixdim"][1:4].tolist()
 
@@ -158,7 +159,8 @@ def predict_from_filepath(cfg: dict, image_path: str, device: torch.device, mode
     with torch.no_grad():
         output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
 
-    tumor_mask = torch.argmax(output, dim=1)[0].cpu().numpy().astype(np.uint8)
+    olasilik = torch.softmax(output, dim=1)[0, 1].cpu().numpy()
+    tumor_mask = _maskeye_cevir(olasilik, _tumor_esigi(cfg))
     image_np = data["image"][0].numpy()
     spacing = data["image"].meta["pixdim"][1:4].tolist()
 
@@ -191,6 +193,20 @@ def predict_with_probability(cfg: dict, image_path: str, device: torch.device, m
     spacing = data["image"].meta["pixdim"][1:4].tolist()
 
     return image_np, tumor_prob, tuple(spacing), model
+
+def _tumor_esigi(cfg: dict) -> float:
+    """Karar esigini yapilandirmadan okur; yoksa argmax davranisina doner."""
+    return float(cfg.get("inference", {}).get("tumor_threshold", 0.5))
+
+
+def _maskeye_cevir(olasilik, esik: float):
+    """Tumor olasiligini ikili maskeye cevirir.
+
+    Iki sinifli softmax'ta argmax, p>0,50 ile aynidir. Esigi ayri tutmak
+    modelin eksik segmentasyon egilimini duzeltmeyi mumkun kiliyor.
+    """
+    return (olasilik > esik).astype(np.uint8)
+
 
 def predict_full_resolution(cfg: dict, image_path: str, device: torch.device, model=None):
     """Tahmini üretir ve ORİJİNAL BT çözünürlüğüne geri hizalar.
@@ -225,7 +241,9 @@ def predict_full_resolution(cfg: dict, image_path: str, device: torch.device, mo
     full_res_prob = np.stack([
         zoom(prob[c], zoom_factors, order=1) for c in range(prob.shape[0])
     ])
-    full_res_mask = np.argmax(full_res_prob, axis=0).astype(np.uint8)
+    # Kanal 1 = tumor olasiligi. argmax yerine yapilandirilabilir esik:
+    # bkz. configs/config.yaml -> inference.tumor_threshold
+    full_res_mask = _maskeye_cevir(full_res_prob[1], _tumor_esigi(cfg))
 
     return full_res_mask, tuple(spacing), model
 

@@ -23,6 +23,24 @@ model:
   channels: [16, 32, 64, 128, 256]   # encoder katman genişlikleri
   strides: [2, 2, 2, 2]
 
+inference:
+  # Karar esigi: P(tumor) bu degerin ustundeyse voksel tumor sayilir.
+  # argmax kullanmak iki sinifli softmax'ta p>0,50 demektir ve modelin
+  # sistematik EKSIK segmentasyonunu duzeltmiyordu (dogrulama setinde
+  # tahmin/gercek voksel orani 0,305).
+  #
+  # Deger tahminle degil ESIK TARAMASIYLA secildi (scripts/esik_taramasi.py,
+  # 13 hastalik dogrulama seti, ayni split):
+  #     esik 0,50 -> Dice 0,2828   (argmax, eski davranis)
+  #     esik 0,10 -> Dice 0,3178
+  #     esik 0,05 -> Dice 0,3278   <-- tepe
+  #     esik 0,02 -> Dice 0,2412   (hizla cokuyor)
+  # Leave-one-out ile olculen DURUST kazanc: 0,2828 -> 0,3135 (+%11).
+  #
+  # 0,10 degeri yalnizca 0,01 Dice kaybettirir ve daha az agresiftir;
+  # fazla genis tahminler rahatsiz ederse once bunu deneyin.
+  tumor_threshold: 0.05
+
 training:
   batch_size: 2
   num_epochs: 100
