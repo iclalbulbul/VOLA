@@ -20,13 +20,52 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Pakete GIRMEYECEK calisma klasorleri (paket koku altindaki goreli yollar).
+#
+# NEDEN: dist/<paket> klasoru gelistirme sirasinda uygulamanin calisma dizini
+# olarak kullaniliyor. Uygulama analiz yaptikca buralara hasta kaynakli cikti
+# yaziyor ve ZIP ureticisi klasoru oldugu gibi arsivledigi icin bunlar
+# release'e giriyordu. Olculdu: CPU paketinde 117 dosya (35 MB organ
+# maskesi), GPU paketinde 138 MB cevrilmis BT hacmi + 114 MB STL + 41 MB GLB.
+#
+# Klasorler SILINMIYOR -- paket calisma dizini olarak kullanilmaya devam
+# ediyor, yalnizca arsive alinmiyorlar. Uygulama ilk caliştiginda kendisi
+# olusturdugu icin bos birakilmalari sorun degil; bos kalmasinlar diye
+# .gitkeep benzeri bir seye de ihtiyac yok (build_package bunlari yaratiyor).
+DISLANAN_DIZINLER = {
+    os.path.join("outputs", "totalseg_temp"),
+    os.path.join("outputs", "meshes_combined"),
+    os.path.join("outputs", "meshes_full"),
+    os.path.join("outputs", "meshes"),
+    os.path.join("outputs", "unity_export"),
+    "data",
+}
+
+
+def _dislanir_mi(rel_dir: str) -> bool:
+    """rel_dir, dislanan bir dizin veya onun alt dizini mi?"""
+    rel_dir = rel_dir.replace("/", os.sep).strip(os.sep)
+    for d in DISLANAN_DIZINLER:
+        if rel_dir == d or rel_dir.startswith(d + os.sep):
+            return True
+    return False
+
 
 def collect(src_dir: str) -> list:
     files = []
+    atlanan = 0
     for base, dirs, names in os.walk(src_dir):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
+        rel_base = os.path.relpath(base, src_dir)
+        if rel_base != "." and _dislanir_mi(rel_base):
+            atlanan += len(names)
+            dirs[:] = []          # alt dizinlere hic inme
+            continue
         for n in names:
             files.append(os.path.join(base, n))
+    if atlanan:
+        print(f"  calisma ciktisi arsive alinmadi: {atlanan:,} dosya "
+              f"({', '.join(sorted(DISLANAN_DIZINLER))})")
     return files
 
 
