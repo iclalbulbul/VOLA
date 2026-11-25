@@ -67,7 +67,7 @@ def predict_single_patient(cfg: dict, patient_id: str, device: torch.device):
         output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
 
     olasilik = torch.softmax(output, dim=1)[0, 1].cpu().numpy()
-    tumor_mask = _maskeye_cevir(olasilik, _tumor_esigi(cfg))
+    tumor_mask = _maskeye_cevir(olasilik, _tumor_esigi(cfg), _cekirdek_esigi(cfg))
     image_np = data["image"][0].numpy()
     spacing = data["image"].meta["pixdim"][1:4].tolist()
 
@@ -160,7 +160,7 @@ def predict_from_filepath(cfg: dict, image_path: str, device: torch.device, mode
         output = sliding_window_inference(image_tensor, patch_size, sw_batch_size=1, predictor=model)
 
     olasilik = torch.softmax(output, dim=1)[0, 1].cpu().numpy()
-    tumor_mask = _maskeye_cevir(olasilik, _tumor_esigi(cfg))
+    tumor_mask = _maskeye_cevir(olasilik, _tumor_esigi(cfg), _cekirdek_esigi(cfg))
     image_np = data["image"][0].numpy()
     spacing = data["image"].meta["pixdim"][1:4].tolist()
 
@@ -199,13 +199,53 @@ def _tumor_esigi(cfg: dict) -> float:
     return float(cfg.get("inference", {}).get("tumor_threshold", 0.5))
 
 
-def _maskeye_cevir(olasilik, esik: float):
-    """Tumor olasiligini ikili maskeye cevirir.
+def _cekirdek_esigi(cfg: dict) -> float:
+    """Histerezis cekirdek esigi; 0 ise histerezis kapalidir."""
+    return float(cfg.get("inference", {}).get("tumor_core_threshold", 0.0))
+
+
+def _maskeye_cevir(olasilik, esik: float, cekirdek: float = 0.0):
+    """Tumor olasiligini ikili maskeye cevirir (histerezis esikleme).
 
     Iki sinifli softmax'ta argmax, p>0,50 ile aynidir. Esigi ayri tutmak
-    modelin eksik segmentasyon egilimini duzeltmeyi mumkun kiliyor.
+    modelin eksik segmentasyon egilimini duzeltmeyi mumkun kildi, ama
+    dusuk esik yanlis pozitifleri de artiriyordu.
+
+    NEDEN HISTEREZIS: dogrulama setinde her tahmin bileseni olculdu --
+    GERCEK tumor bilesenlerinde maksimum olasilik medyan 0,970 iken SAHTE
+    lekelerde 0,214. Yani sahte lekeler dusuk guvenli yayvan bulasmalar;
+    gercek tumorun icinde yuksek guvenli bir cekirdek var. Dusuk esik
+    lekenin SINIRINI belirler (hacim dogru kalsin), cekirdek esigi lekenin
+    KABULUNU belirler (sahteler elensin).
+
+    13 hastalik dogrulama setinde olculdu (lob filtresi uygulanmis):
+
+        esik 0,05 cekirdeksiz  -> tespit %75,0 | 5,0 YP/hasta | hacim 0,691
+        esik 0,05 cekirdek 0,20 -> tespit %75,0 | 2,5 YP/hasta | hacim 0,689
+        esik 0,05 cekirdek 0,25 -> tespit %68,8 | 2,4 YP/hasta | hacim 0,688
+
+    0,20 secildi: tespit oranini ve hacmi HIC bozmadan yanlis pozitifleri
+    yariya indiriyor. 0,25'te bir lezyon kayboluyor, sinir tam orada.
+
+    Olcum: scripts/klinik_metrikler.py, scripts/yanlis_pozitif_analizi.py
     """
-    return (olasilik > esik).astype(np.uint8)
+    maske = (olasilik > esik).astype(np.uint8)
+    if cekirdek <= 0:
+        return maske
+
+    from scipy import ndimage
+    etiket, n = ndimage.label(maske)
+    if n == 0:
+        return maske
+    # Her bilesenin en yuksek olasiligi; cekirdegi olmayan bilesen atilir.
+    en_yuksek = ndimage.maximum(olasilik, etiket, index=range(1, n + 1))
+    kalanlar = [i + 1 for i, v in enumerate(en_yuksek) if v >= cekirdek]
+    atilan = n - len(kalanlar)
+    if atilan:
+        maske = np.isin(etiket, kalanlar).astype(np.uint8)
+        print(f"Histerezis: {atilan}/{n} bilesen cekirdeksiz oldugu icin atildi "
+              f"(cekirdek esigi {cekirdek})")
+    return maske
 
 
 def predict_full_resolution(cfg: dict, image_path: str, device: torch.device, model=None):
@@ -243,7 +283,7 @@ def predict_full_resolution(cfg: dict, image_path: str, device: torch.device, mo
     ])
     # Kanal 1 = tumor olasiligi. argmax yerine yapilandirilabilir esik:
     # bkz. configs/config.yaml -> inference.tumor_threshold
-    full_res_mask = _maskeye_cevir(full_res_prob[1], _tumor_esigi(cfg))
+    full_res_mask = _maskeye_cevir(full_res_prob[1], _tumor_esigi(cfg), _cekirdek_esigi(cfg))
 
     return full_res_mask, tuple(spacing), model
 

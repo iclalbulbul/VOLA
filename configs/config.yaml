@@ -41,6 +41,26 @@ inference:
   # fazla genis tahminler rahatsiz ederse once bunu deneyin.
   tumor_threshold: 0.05
 
+  # Histerezis cekirdek esigi. Bir leke, icinde P >= bu deger olan bir voksel
+  # varsa KABUL edilir; yoksa atilir. Lekenin SINIRI yukaridaki dusuk esikten,
+  # KABULU bu esikten gelir.
+  #
+  # NEDEN: dusuk esik eksik segmentasyonu duzeltti ama yanlis pozitifleri
+  # artirdi. Her tahmin bileseni olculdugunde (scripts/yanlis_pozitif_analizi.py)
+  # gercek tumorlerde maksimum olasilik medyan 0,970, sahte lekelerde 0,214
+  # cikti -- sahteler dusuk guvenli yayvan bulasmalar.
+  #
+  # 13 hastalik dogrulama setinde olculdu (lob filtresi uygulanmis hali):
+  #     cekirdek yok  -> lezyon tespiti %75,0 | 5,0 YP/hasta | hacim orani 0,691
+  #     cekirdek 0,20 -> lezyon tespiti %75,0 | 2,5 YP/hasta | hacim orani 0,689
+  #     cekirdek 0,25 -> lezyon tespiti %68,8 | 2,4 YP/hasta | hacim orani 0,688
+  #
+  # 0,20 takas gerektirmiyor: tespit orani ve hacim AYNI kaliyor, yanlis
+  # pozitifler yariya iniyor. 0,25'te bir lezyon kayboluyor.
+  # Daha az yanlis alarm isteniyorsa 0,80 denenebilir (0,8 YP/hasta) ama
+  # lezyon tespiti %68,8'e duser.
+  tumor_core_threshold: 0.20
+
 training:
   batch_size: 2
   num_epochs: 100
