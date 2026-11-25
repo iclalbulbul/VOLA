@@ -1055,6 +1055,9 @@ class LungViewerApp(QMainWindow):
         self.structure_tree.header().resizeSection(1, 38)
         self.structure_tree.header().resizeSection(2, 132)
         self.structure_tree.header().resizeSection(3, 34)
+        # Grup başlığındaki ▸/▾ oku açılıp kapandıkça güncellenir.
+        self.structure_tree.itemExpanded.connect(self._agac_okunu_tazele)
+        self.structure_tree.itemCollapsed.connect(self._agac_okunu_tazele)
         layout.addWidget(self.structure_tree, stretch=1)
 
         self.structure_opacity_labels = {}
@@ -1772,7 +1775,11 @@ class LungViewerApp(QMainWindow):
                 continue
 
             grup_item = QTreeWidgetItem(self.structure_tree)
-            grup_item.setText(0, f"{grup_basligi}  ({len(uyeler)})")
+            # Açılma oku metne yazılıyor. Qt'nin kendi dal göstergesi koyu
+            # temada görünmüyordu ve kullanıcı gruba nereye basıp açacağını
+            # anlayamıyordu; ikon dosyası eklemek yerine ok karakteri
+            # kullanılıyor ve genişleme sinyalinde güncelleniyor.
+            grup_item.setData(0, Qt.UserRole, f"{grup_basligi}  ({len(uyeler)})")
             yazi = grup_item.font(0)
             yazi.setBold(True)
             grup_item.setFont(0, yazi)
@@ -1836,9 +1843,22 @@ class LungViewerApp(QMainWindow):
 
             # Segment grupları katlanmış başlar: 18 satır paneli boğuyordu.
             grup_item.setExpanded(not grup_anahtari.startswith("segment"))
+            self._grup_okunu_guncelle(grup_item)
 
         self._update_measurements(mesh_dir)
         self._switch_page("structures")
+
+    @staticmethod
+    def _grup_okunu_guncelle(grup_item):
+        """Grup başlığının önüne açık/kapalı okunu yazar."""
+        baslik = grup_item.data(0, Qt.UserRole)
+        if not baslik:
+            return
+        ok = "▾" if grup_item.isExpanded() else "▸"
+        grup_item.setText(0, f"{ok}  {baslik}")
+
+    def _agac_okunu_tazele(self, item):
+        self._grup_okunu_guncelle(item)
 
     @staticmethod
     def _ortala(widget):

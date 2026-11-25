@@ -177,24 +177,37 @@ SEGMENT_TON = {
 
 
 def _segment_rengi(lob: str, sira: int, toplam: int):
-    """Lobun ana tonundan, segment sırasına göre AÇILAN bir renk üretir.
+    """Lobun ton ailesinden canlı ve birbirinden ayırt edilebilir renk üretir.
 
-    Eskiden kaydırma -0,25 ile +0,25 arasındaydı, yani her lobun ilk
-    segmentleri ana tondan KOYU çıkıyordu. Siyah zeminde %28 saydamlıkla
-    çizilince bu koyu yüzeyler neredeyse görünmüyor ve akciğer "ışık almamış"
-    gibi duruyordu. Segmentler artık akciğerin kendisini temsil ettiği için
-    (loblar sahneden çıkarıldı) hepsinin okunur parlaklıkta olması gerekiyor.
+    İKİ KEZ YANLIŞ YAPILDI, İKİSİ DE ÖLÇÜLDÜ:
 
-    Yeni davranış: taban renk bir alt sınıra yükseltilir ve kaydırma yalnızca
-    AYDINLATIR (0 ... +0,38). Lob kimliği korunur çünkü ton ailesi aynı kalır.
+    1. İlk sürüm parlaklığı -0,25...+0,25 kaydırıyordu. Her lobun ilk
+       segmentleri ana tondan KOYU çıkıyor, siyah zeminde %28 saydamlıkla
+       neredeyse görünmüyordu -- akciğer "ışık almamış" gibi duruyordu.
+    2. İkinci sürüm bunu düzeltmek için TÜM KANALLARI yukarı çekti. Parlaklık
+       düzeldi ama renkler beyaza doğru kayıp DOYGUNLUĞUNU kaybetti: soluk
+       pastel tonlar, "cansız" görünüm.
+
+    Doğrusu RGB'de değil HSV'de çalışmak: ton (hue) ve doygunluk (saturation)
+    korunur, yalnızca parlaklık (value) değişir. Böylece hem her segment
+    okunur parlaklıkta olur hem renk canlı kalır. Ayırt edilebilirlik için
+    ton da küçük bir aralıkta kaydırılır -- lob kimliği bozulmayacak kadar.
     """
+    import colorsys
+
     taban = SEGMENT_TON.get(lob, [0.6, 0.6, 0.6])
-    # Koyu kanalları yukarı çek: en karanlık kanal bile 0,30'un altında kalmasın.
-    en_kucuk = min(taban)
-    if en_kucuk < 0.30:
-        taban = [k + (0.30 - en_kucuk) * 0.7 for k in taban]
-    kaydir = (sira / max(1, toplam - 1)) * 0.38 if toplam > 1 else 0.0
-    return [float(min(1.0, max(0.12, k + kaydir))) for k in taban]
+    h, s, v = colorsys.rgb_to_hsv(*taban)
+
+    oran = (sira / (toplam - 1)) if toplam > 1 else 0.5
+
+    # Doygunluk yüksek tutulur: soluk pastel olmasın.
+    s = max(0.62, min(0.95, s))
+    # Parlaklık 0,62 ile 1,00 arasında: en koyusu bile siyah zeminde okunur.
+    v = 0.62 + oran * 0.38
+    # Ton kaydırması ±0,035: komşu segmentler ayrışır, lob ailesi korunur.
+    h = (h + (oran - 0.5) * 0.07) % 1.0
+
+    return [float(c) for c in colorsys.hsv_to_rgb(h, s, v)]
 
 
 def _segmentleri_ekle(totalseg_output_dir: str, mesh_output_dir: str,
