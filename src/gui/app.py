@@ -947,16 +947,16 @@ class LungViewerApp(QMainWindow):
 
         actions_row = QHBoxLayout()
         actions_row.setSpacing(8)
-        self.show_all_structures_btn = QPushButton("Tumunu Goster")
+        self.show_all_structures_btn = QPushButton("Tümünü Göster")
         self.show_all_structures_btn.clicked.connect(lambda: self._set_all_structures_visibility(True))
         actions_row.addWidget(self.show_all_structures_btn)
-        self.hide_all_structures_btn = QPushButton("Tumunu Gizle")
+        self.hide_all_structures_btn = QPushButton("Tümünü Gizle")
         self.hide_all_structures_btn.clicked.connect(lambda: self._set_all_structures_visibility(False))
         actions_row.addWidget(self.hide_all_structures_btn)
         actions_row.addStretch()
         layout.addLayout(actions_row)
 
-        hint = QLabel("Segmentasyon yapilarini tablo uzerinden yonetin: gorunurluk, saydamlik ve renk.")
+        hint = QLabel("Yapıları gruplar hâlinde yönetin: grup satırındaki göz ve sürgü, altındaki tüm yapılara uygulanır.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 

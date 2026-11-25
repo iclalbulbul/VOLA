@@ -99,44 +99,84 @@ def measure_tumor(mesh_dir: str, structures_cfg: dict | None = None) -> dict | N
     }
 
 
-def _locate_lobe(mesh_dir: str, point: np.ndarray) -> str:
-    """Verilen noktanın hangi lobun içinde kaldığını bulur.
+def _segment_adaylari() -> dict:
+    """Üretilen segment mesh adlarını {dosya_adi: (lob_etiketi, S)} eşler."""
+    from src.analysis.segments import LOB_SEGMENTLERI
 
-    Önce gerçek "içinde mi" testi denenir; hiçbir lob içermiyorsa (tümör
-    lob sınırında olabilir) merkezi en yakın loba düşer.
+    adaylar = {}
+    for lob, etiketler in LOB_SEGMENTLERI.items():
+        taraf = "sol" if lob.endswith("_left") else "sag"
+        for et in etiketler:
+            dosya = f"segment_{taraf}_{et.replace('+', '_')}"
+            adaylar[dosya] = (LOBE_LABELS.get(lob, lob), et)
+    return adaylar
+
+
+def _locate_lobe(mesh_dir: str, point: np.ndarray) -> str:
+    """Tümörün hangi lob ve segmentte olduğunu bulur.
+
+    ÖNCE SEGMENTLERE bakar, lob mesh'leri artık üretilmiyor: loblar sahneden
+    çıkarıldı (segmentler onları tam olarak böldüğü için sahne puslaniyordu).
+    Bu fonksiyon lob .stl dosyalarını diskten okuduğu için temiz bir kurulumda
+    "Belirlenemedi" döndürmeye başlamıştı -- geliştirme makinesinde eski
+    çalıştırmalardan kalan dosyalar sorunu gizliyordu.
+
+    Segmentten okumak aynı zamanda daha değerli: göğüs cerrahisi için
+    "Sağ Alt Lob — S8" bilgisi yalnızca lob adından çok daha kullanışlı.
+
+    Segment mesh'i yoksa (segment üretimi başarısız olmuş, sahne loblara
+    düşmüş) eski lob davranışına geri döner.
+    """
+    sonuc = _en_yakin_mesh(mesh_dir, point, _segment_adaylari())
+    if sonuc is not None:
+        (lob_etiketi, s_no), ek = sonuc
+        return f"{lob_etiketi} — {s_no}{ek}"
+
+    sonuc = _en_yakin_mesh(mesh_dir, point,
+                           {ad: etiket for ad, etiket in LOBE_LABELS.items()})
+    if sonuc is None:
+        return "Belirlenemedi"
+    etiket, ek = sonuc
+    return f"{etiket}{ek}"
+
+
+def _en_yakin_mesh(mesh_dir: str, point: np.ndarray, adaylar: dict):
+    """Noktayı içeren (veya en yakın) mesh'in değerini döndürür.
+
+    Dönen: (adaylar[ad], ek_metin) veya hiç dosya yoksa None.
+    ek_metin, nokta hiçbir sınırlayıcı kutuya düşmediyse " (en yakın)" olur.
     """
     import trimesh
 
     inside_bbox = []                      # sınırlayıcı kutusu noktayı içerenler
-    nearest_name, nearest_distance = None, float("inf")
+    nearest_value, nearest_distance = None, float("inf")
 
-    for name, label in LOBE_LABELS.items():
+    for name, deger in adaylar.items():
         path = os.path.join(mesh_dir, f"{name}.stl")
         if not os.path.exists(path):
             continue
 
-        lobe = trimesh.load(path)
-        if lobe.is_empty:
+        mesh = trimesh.load(path)
+        if mesh.is_empty:
             continue
 
-        distance = float(np.linalg.norm(np.asarray(lobe.centroid) - point))
+        distance = float(np.linalg.norm(np.asarray(mesh.centroid) - point))
         if distance < nearest_distance:
-            nearest_name, nearest_distance = label, distance
+            nearest_value, nearest_distance = deger, distance
 
-        low, high = lobe.bounds
+        low, high = mesh.bounds
         if bool(np.all(point >= low) and np.all(point <= high)):
-            inside_bbox.append((distance, label))
+            inside_bbox.append((distance, deger))
 
     # trimesh.contains() 'rtree' paketini gerektiriyor ve kurulu değil; yeni bir
     # bagimlilik eklememek icin sınırlayıcı kutu + merkez mesafesi kullanıyoruz.
-    # Loblar zaten dışbükeye yakın olduğu için pratikte yeterli.
     if inside_bbox:
-        inside_bbox.sort()
-        return inside_bbox[0][1]
+        inside_bbox.sort(key=lambda t: t[0])
+        return inside_bbox[0][1], ""
 
-    if nearest_name is None:
-        return "Belirlenemedi"
-    return f"{nearest_name} (en yakın)"
+    if nearest_value is None:
+        return None
+    return nearest_value, " (en yakın)"
 
 
 def format_report_lines(m: dict) -> list[tuple[str, str]]:
