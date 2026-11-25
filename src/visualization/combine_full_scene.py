@@ -123,17 +123,61 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
     combined, ref_shape, structures_cfg = None, None, {}
     lob_birlesimi = None
 
-    for i, (name, fname) in enumerate(totalseg_files.items(), start=1):
-        mask = nib.load(os.path.join(totalseg_output_dir, fname)).get_fdata().astype(bool)
-        if combined is None:
-            combined = np.zeros(mask.shape, dtype=np.uint8)
-            ref_shape = mask.shape
-        if mask.shape != ref_shape:
-            print(f"[UYARI] {name} boyutu uyuşmuyor ({mask.shape} != {ref_shape}), atlanıyor.")
+    # Maskeler önce TOPLUCA okunur: damar rafinesi lob birleşimine ihtiyaç
+    # duyduğu için tek geçişte yapılamıyor.
+    maskeler, ref_shape = {}, None
+    for name, fname in totalseg_files.items():
+        m = nib.load(os.path.join(totalseg_output_dir, fname)).get_fdata().astype(bool)
+        if ref_shape is None:
+            ref_shape = m.shape
+        if m.shape != ref_shape:
+            print(f"[UYARI] {name} boyutu uyuşmuyor ({m.shape} != {ref_shape}), atlanıyor.")
             continue
-        combined[mask] = i
+        maskeler[name] = m
         if "lobe" in name:
-            lob_birlesimi = mask if lob_birlesimi is None else (lob_birlesimi | mask)
+            lob_birlesimi = m if lob_birlesimi is None else (lob_birlesimi | m)
+
+    # --- Damar maskelerini GÖRÜNTÜYE oturt --------------------------------
+    # TotalSegmentator'ın damar maskesi gerçek damarın dışına taşıyor.
+    # Ölçüldü: maskenin en dıştaki 1-2 mm'lik kabuğu parankim yoğunluğunda
+    # (sınır içi medyan -526 HU, damar sayılan oran %6,8). Göğüs cerrahisi
+    # danışmanımızın "damarlar anatomik olarak bu kadar kalın değil"
+    # gözlemi bundan kaynaklanıyordu.
+    #
+    # Eşik hastadan ÖLÇÜLÜR (lümen ile parankimin orta noktası), sabit
+    # yazılmaz: kontrastsız çekimde lümen ~+40 HU olur ve eşik kayar.
+    # Hava yoluna UYGULANMAZ -- orada lümen havadır, mantık ters çalışır.
+    if lob_birlesimi is not None:
+        try:
+            from src.analysis.damar_rafine import rafine_et
+
+            ct_hu = nib.load(image_path).get_fdata().astype(np.float32)
+            zoom = nib.load(image_path).header.get_zooms()[:3]
+            if ct_hu.shape == ref_shape:
+                for damar_ad in ("artery", "vein"):
+                    if damar_ad not in maskeler:
+                        continue
+                    yeni, bilgi = rafine_et(ct_hu, maskeler[damar_ad],
+                                            lob_birlesimi, zoom)
+                    maskeler[damar_ad] = yeni
+                    print(f"{damar_ad} görüntüye oturtuldu: "
+                          f"{bilgi['once_cm3']:.0f} -> {bilgi['sonra_cm3']:.0f} cm³ "
+                          f"(-%{bilgi['azalma']*100:.0f}; eşik {bilgi['esik_hu']:.0f} HU, "
+                          f"lümen {bilgi['lumen_hu']:+.0f}, parankim {bilgi['parankim_hu']:.0f})")
+            else:
+                print(f"[UYARI] BT boyutu maskeyle uyuşmuyor, damar rafinesi atlandı.")
+        except Exception as hata:
+            print(f"[UYARI] Damar rafinesi yapılamadı: {hata}")
+
+    for i, name in enumerate(totalseg_files, start=1):
+        mask = maskeler.get(name)
+        if mask is None:
+            continue
+        if combined is None:
+            combined = np.zeros(ref_shape, dtype=np.uint8)
+        combined[mask] = i
+        # lob_birlesimi yukarıda, rafineden ÖNCE kuruldu -- burada tekrar
+        # kurulmaz, yoksa rafine edilmiş damarlarla karışırdı.
         structures_cfg[name] = {"label_value": i, "color": colors[name],
                                 "opacity": opacities[name],
                                 "visible": name not in gizli}
