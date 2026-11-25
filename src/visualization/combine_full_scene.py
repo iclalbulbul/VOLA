@@ -78,8 +78,24 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
         "airway": [1.0, 1.0, 1.0], "artery": [0.16, 0.38, 0.90], "vein": [0.86, 0.11, 0.14],
         "tumor": [1.0, 0.0, 0.0],
     }
-    opacities = {k: (0.2 if "lobe" in k else 0.7) for k in colors}
+    # Saydamlik varsayilanlari OLCUMLE ayarlandi.
+    #
+    # Damarlar once %70'ti ve sahne okunamiyordu. Once geometriden suphelendik:
+    # "Taubin yumusatma damarlari sisiriyor olabilir". Olculdu, tersi cikti --
+    # yumusatma hacmi %14 KUCULTUYOR (arter 249,5 -> 214,4 cm3). Maske de
+    # anatomiye uygun: yaricap medyani 1,46 mm, maksimum 15,03 mm (ana
+    # pulmoner arter). Yani damarlar kalin degil, BASKIN: arter + ven birlikte
+    # ~500 cm3 ve %70 opakken neredeyse gorunmez lobun icinde kati duruyorlar.
+    #
+    # Cozum maskeyi asindirmak DEGIL (bu veriyi bozardi), saydamligi
+    # dusurmek. Ven ayrica varsayilan olarak kapali baslar: iki agac ust uste
+    # gorsel gurultunun yarisini olusturuyor, kullanici panelden acabilir.
+    opacities = {k: (0.28 if "lobe" in k else 0.35) for k in colors}
+    opacities["airway"] = 0.55          # hava yolu referans yapisi, biraz daha belirgin
     opacities["tumor"] = 1.0
+
+    # Varsayilan olarak gizli baslayan yapilar (kullanici panelden acabilir).
+    gizli = {"vein"}
 
     combined, ref_shape, structures_cfg = None, None, {}
     lob_birlesimi = None
@@ -95,7 +111,9 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
         combined[mask] = i
         if "lobe" in name:
             lob_birlesimi = mask if lob_birlesimi is None else (lob_birlesimi | mask)
-        structures_cfg[name] = {"label_value": i, "color": colors[name], "opacity": opacities[name]}
+        structures_cfg[name] = {"label_value": i, "color": colors[name],
+                                "opacity": opacities[name],
+                                "visible": name not in gizli}
 
     tumor_label = len(totalseg_files) + 1
     print(f"Tümör maskesi boyutu: {tumor_mask.shape}, referans boyut: {ref_shape}")

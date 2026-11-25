@@ -114,7 +114,8 @@ from PyQt5.QtWidgets import (
     QSlider, QLabel, QPushButton, QColorDialog, QFileDialog, QTabWidget,
     QGroupBox, QMessageBox, QScrollArea, QCheckBox, QFrame, QSplitter,
     QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QButtonGroup,
-    QDockWidget, QToolButton, QMenu, QComboBox
+    QDockWidget, QToolButton, QMenu, QComboBox,
+    QTreeWidget, QTreeWidgetItem, QGridLayout
 )
 from PyQt5.QtCore import Qt, QSize, QSettings
 
@@ -991,23 +992,48 @@ class LungViewerApp(QMainWindow):
         layout.addWidget(clip_box)
         self._apply_clip_plane()   # kapalı başlar; slider/ters devre dışı kalsın
 
+        # --- Görünüm önayarları ---------------------------------------------
+        # NEDEN: yapı sayısı 9'dan 27'ye çıktı (5 lob + 3 yol + tümör +
+        # 18 bronkopulmoner segment). Düz listede her satırı tek tek açıp
+        # kapamak kullanılabilir değildi. Önayarlar asıl kullanım
+        # senaryolarını tek tıkla kuruyor.
+        preset_box = QGroupBox("👁  Görünüm Önayarları")
+        preset_layout = QGridLayout(preset_box)
+        preset_layout.setContentsMargins(10, 8, 10, 10)
+        preset_layout.setSpacing(6)
+        for i, (etiket, anahtar, ipucu) in enumerate([
+            ("Genel bakış", "genel", "Loblar, hava yolu, arter ve tümör"),
+            ("Sadece segmentler", "segmentler", "Segmentler opak, loblar kapalı"),
+            ("Damarsız", "damarsiz", "Loblar ve tümör; damarlar kapalı"),
+            ("Tümör odaklı", "tumor", "Tümör opak, çevresi soluk"),
+        ]):
+            btn = QPushButton(etiket)
+            btn.setToolTip(ipucu)
+            btn.clicked.connect(lambda _, a=anahtar: self._onayar_uygula(a))
+            preset_layout.addWidget(btn, i // 2, i % 2)
+        layout.addWidget(preset_box)
+
         self.structure_search = QLineEdit()
         self.structure_search.setPlaceholderText("Yapi ara...")
         self.structure_search.textChanged.connect(self._filter_structure_table)
         layout.addWidget(self.structure_search)
 
-        self.structure_table = QTableWidget(0, 4)
-        self.structure_table.setHorizontalHeaderLabels(["Yapi Adi", "Gorunur", "Saydamlik", "Renk"])
-        self.structure_table.setAlternatingRowColors(True)
-        self.structure_table.verticalHeader().setVisible(False)
-        self.structure_table.setSelectionMode(QTableWidget.NoSelection)
-        self.structure_table.setFocusPolicy(Qt.NoFocus)
-        self.structure_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.structure_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.structure_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.structure_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.structure_table.horizontalHeader().setMinimumSectionSize(80)
-        layout.addWidget(self.structure_table, stretch=1)
+        # Düz tablo yerine AĞAÇ: yapılar kategoriye göre gruplanır, grup
+        # satırındaki tek onay kutusu ve tek sürgü altındaki her şeye uygulanır.
+        self.structure_tree = QTreeWidget()
+        self.structure_tree.setColumnCount(4)
+        self.structure_tree.setHeaderLabels(["Yapı", "Görünür", "Saydamlık", "Renk"])
+        self.structure_tree.setAlternatingRowColors(True)
+        self.structure_tree.setSelectionMode(QTreeWidget.NoSelection)
+        self.structure_tree.setFocusPolicy(Qt.NoFocus)
+        self.structure_tree.setRootIsDecorated(True)
+        self.structure_tree.setUniformRowHeights(False)
+        self.structure_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.structure_tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.structure_tree.header().setSectionResizeMode(2, QHeaderView.Fixed)
+        self.structure_tree.header().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.structure_tree.header().resizeSection(2, 190)
+        layout.addWidget(self.structure_tree, stretch=1)
 
         self.structure_opacity_labels = {}
         self.structure_opacity_sliders = {}
@@ -1264,15 +1290,124 @@ class LungViewerApp(QMainWindow):
         self._switch_page("slices2d")
 
     def _filter_structure_table(self, text):
+        """Ağaçta arama: eşleşmeyen yapı satırları gizlenir.
+
+        Grup satırı, altında görünür bir çocuk kaldıysa açık kalır; hepsi
+        elendiyse grup da gizlenir -- boş başlık bırakmak kafa karıştırıyordu.
+        """
         query = text.strip().lower()
-        for row in range(self.structure_table.rowCount()):
-            name_item = self.structure_table.item(row, 0)
-            name = name_item.text().lower() if name_item is not None else ""
-            self.structure_table.setRowHidden(row, query not in name)
+        for i in range(self.structure_tree.topLevelItemCount()):
+            grup = self.structure_tree.topLevelItem(i)
+            self._filtrele_dugum(grup, query)
+
+    def _filtrele_dugum(self, dugum, query: str) -> bool:
+        """Düğümü filtreler; görünür kalıp kalmadığını döndürür."""
+        gorunur_cocuk = False
+        for j in range(dugum.childCount()):
+            if self._filtrele_dugum(dugum.child(j), query):
+                gorunur_cocuk = True
+        kendi = (not query) or (query in dugum.text(0).lower())
+        if dugum.childCount():
+            gorunur = gorunur_cocuk or kendi
+            dugum.setHidden(not gorunur)
+            if query and gorunur_cocuk:
+                dugum.setExpanded(True)
+            return gorunur
+        dugum.setHidden(not kendi)
+        return kendi
 
     def _set_all_structures_visibility(self, visible: bool):
         for checkbox in self.structure_visibility_checks.values():
             checkbox.setChecked(visible)
+
+    # --- Kategoriler ---------------------------------------------------------
+    # Yapı adından hangi gruba gireceğini belirler. Grup sırası panelde
+    # görünen sıradır.
+    YAPI_GRUPLARI = [
+        ("loblar", "🫁  Akciğer lobları"),
+        ("yollar", "🩸  Hava yolu ve damarlar"),
+        ("tumor", "🔴  Tümör"),
+        ("segment_sag", "🟩  Segmentler — sağ"),
+        ("segment_sol", "🟪  Segmentler — sol"),
+    ]
+
+    @staticmethod
+    def _yapi_grubu(name: str) -> str:
+        if name.startswith("segment_sag"):
+            return "segment_sag"
+        if name.startswith("segment_sol"):
+            return "segment_sol"
+        if "lobe" in name:
+            return "loblar"
+        if name == "tumor":
+            return "tumor"
+        return "yollar"
+
+    def _grup_gorunurlugu(self, grup_anahtari: str, acik: bool):
+        """Grup satırındaki onay kutusu: altındaki her yapıya uygular."""
+        for ad in self._grup_yapilari(grup_anahtari):
+            kutu = self.structure_visibility_checks.get(ad)
+            if kutu is not None:
+                kutu.setChecked(acik)
+
+    def _grup_saydamligi(self, grup_anahtari: str, deger: int):
+        """Grup sürgüsü: altındaki her yapının saydamlığını eşitler."""
+        for ad in self._grup_yapilari(grup_anahtari):
+            surgu = self.structure_opacity_sliders.get(ad)
+            if surgu is not None:
+                surgu.setValue(deger)
+
+    def _grup_yapilari(self, grup_anahtari: str) -> list:
+        return [ad for ad in self.structure_visibility_checks
+                if self._yapi_grubu(ad) == grup_anahtari]
+
+    def _onayar_uygula(self, anahtar: str):
+        """Görünüm önayarları.
+
+        Her önayar (görünür mü, saydamlık) çiftlerini grup bazında kurar.
+        None saydamlık = o grubun saydamlığına dokunma.
+        """
+        onayarlar = {
+            # grup           -> (görünür, saydamlık %)
+            "genel": {
+                "loblar": (True, 28), "yollar": (True, 35),
+                "tumor": (True, 100), "segment_sag": (False, None),
+                "segment_sol": (False, None),
+            },
+            "segmentler": {
+                "loblar": (False, None), "yollar": (False, None),
+                "tumor": (True, 100), "segment_sag": (True, 100),
+                "segment_sol": (True, 100),
+            },
+            "damarsiz": {
+                "loblar": (True, 28), "yollar": (False, None),
+                "tumor": (True, 100), "segment_sag": (False, None),
+                "segment_sol": (False, None),
+            },
+            "tumor": {
+                "loblar": (True, 12), "yollar": (True, 15),
+                "tumor": (True, 100), "segment_sag": (False, None),
+                "segment_sol": (False, None),
+            },
+        }
+        ayar = onayarlar.get(anahtar)
+        if not ayar:
+            return
+        for grup, (gorunur, saydamlik) in ayar.items():
+            if saydamlik is not None:
+                self._grup_saydamligi(grup, saydamlik)
+            self._grup_gorunurlugu(grup, gorunur)
+            kutu = self.structure_group_checks.get(grup)
+            if kutu is not None:
+                kutu.blockSignals(True)
+                kutu.setChecked(gorunur)
+                kutu.blockSignals(False)
+            surgu = self.structure_group_sliders.get(grup)
+            if surgu is not None and saydamlik is not None:
+                surgu.blockSignals(True)
+                surgu.setValue(saydamlik)
+                surgu.blockSignals(False)
+        self.status_label.setText(f"Görünüm önayarı uygulandı: {anahtar}")
 
     def _set_structure_button_color(self, button, rgb_color):
         r = int(max(0.0, min(1.0, rgb_color[0])) * 255)
@@ -1560,6 +1695,13 @@ class LungViewerApp(QMainWindow):
             # kullanıcının ana işini engellemeyelim, sadece bilgilendirelim.
             self.status_label.setText(f"Detaylı sahne yüklendi. (GLB dışa aktarımı başarısız: {e})")
 
+        # 2B kesitleri de kendiliğinden doldur. Aynı görüntü için kullanıcının
+        # ayrıca '2B Kesit Analizi' tuşuna basması gereksizdi; sahne hazırken
+        # alt panelin boş durması da uygulamayı yarım gösteriyordu.
+        kaynak = getattr(self, "_last_ct_filepath", None)
+        if kaynak and os.path.isfile(kaynak):
+            self._kesit_analizini_baslat(kaynak)
+
     def _uyar_lob_denetimi(self, sonuc):
         """Lob hacimleri beklenenden saparsa kullanıcıyı açıkça uyarır.
 
@@ -1588,63 +1730,102 @@ class LungViewerApp(QMainWindow):
         self._last_scene_structures_cfg = structures_cfg
         self._last_scene_mesh_dir = mesh_dir
 
-        self.structure_table.setRowCount(0)
+        self.structure_tree.clear()
         self.structure_opacity_labels.clear()
         self.structure_opacity_sliders.clear()
         self.structure_color_buttons.clear()
         self.structure_visibility_checks.clear()
+        self.structure_group_checks = {}
+        self.structure_group_sliders = {}
 
+        # Yapıları kategoriye ayır; mesh'i üretilmemiş olanları atla.
+        gruplanmis = {}
         for name, props in structures_cfg.items():
-            mesh_path = os.path.join(mesh_dir, f"{name}.stl")
-            if not os.path.exists(mesh_path):
+            if not os.path.exists(os.path.join(mesh_dir, f"{name}.stl")):
+                continue
+            gruplanmis.setdefault(self._yapi_grubu(name), []).append((name, props))
+
+        for grup_anahtari, grup_basligi in self.YAPI_GRUPLARI:
+            uyeler = gruplanmis.get(grup_anahtari)
+            if not uyeler:
                 continue
 
-            row_index = self.structure_table.rowCount()
-            self.structure_table.insertRow(row_index)
-            self.structure_table.setRowHeight(row_index, 42)
+            grup_item = QTreeWidgetItem(self.structure_tree)
+            grup_item.setText(0, f"{grup_basligi}  ({len(uyeler)})")
+            yazi = grup_item.font(0)
+            yazi.setBold(True)
+            grup_item.setFont(0, yazi)
 
-            name_item = QTableWidgetItem(yapi_gorunen_ad(name))
-            name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
-            self.structure_table.setItem(row_index, 0, name_item)
+            # Grup satırının kendi onay kutusu ve sürgüsü: altındaki her şeye
+            # uygulanır. 27 satırı tek tek gezmek yerine kategori yönetimi.
+            grup_kutu = QCheckBox()
+            grup_kutu.setChecked(any(p.get("visible", True) for _, p in uyeler))
+            grup_kutu.setToolTip("Bu gruptaki tüm yapıları aç / kapat")
+            grup_kutu.stateChanged.connect(
+                lambda s, g=grup_anahtari: self._grup_gorunurlugu(g, s == Qt.Checked))
+            self.structure_tree.setItemWidget(grup_item, 1, self._ortala(grup_kutu))
+            self.structure_group_checks[grup_anahtari] = grup_kutu
 
-            visible_widget = QWidget()
-            visible_layout = QHBoxLayout(visible_widget)
-            visible_layout.setContentsMargins(0, 0, 0, 0)
-            visible_layout.setAlignment(Qt.AlignCenter)
-            checkbox = QCheckBox()
-            checkbox.setChecked(True)
-            checkbox.stateChanged.connect(lambda state, n=name: self._toggle_structure(n, state))
-            visible_layout.addWidget(checkbox)
-            self.structure_visibility_checks[name] = checkbox
-            self.structure_table.setCellWidget(row_index, 1, visible_widget)
+            grup_surgu = QSlider(Qt.Horizontal)
+            grup_surgu.setRange(0, 100)
+            grup_surgu.setValue(int(uyeler[0][1]["opacity"] * 100))
+            grup_surgu.setToolTip("Bu gruptaki tüm yapıların saydamlığı")
+            grup_surgu.valueChanged.connect(
+                lambda v, g=grup_anahtari: self._grup_saydamligi(g, v))
+            self.structure_tree.setItemWidget(grup_item, 2, grup_surgu)
+            self.structure_group_sliders[grup_anahtari] = grup_surgu
 
-            opacity_widget = QWidget()
-            opacity_layout = QHBoxLayout(opacity_widget)
-            opacity_layout.setContentsMargins(6, 0, 6, 0)
-            opacity_layout.setSpacing(8)
-            slider = QSlider(Qt.Horizontal)
-            slider.setMinimum(0)
-            slider.setMaximum(100)
-            slider.setValue(int(props["opacity"] * 100))
-            value_label = QLabel(f"%{slider.value()}")
-            value_label.setMinimumWidth(44)
-            slider.valueChanged.connect(lambda v, n=name: self._set_structure_opacity(n, v))
-            slider.valueChanged.connect(lambda v, lbl=value_label: lbl.setText(f"%{v}"))
-            opacity_layout.addWidget(slider, stretch=1)
-            opacity_layout.addWidget(value_label)
-            self.structure_opacity_labels[name] = value_label
-            self.structure_opacity_sliders[name] = slider
-            self.structure_table.setCellWidget(row_index, 2, opacity_widget)
+            for name, props in uyeler:
+                alt = QTreeWidgetItem(grup_item)
+                alt.setText(0, yapi_gorunen_ad(name))
 
-            color_btn = QPushButton("🎨")
-            color_btn.setToolTip(f"{name} rengini sec")
-            color_btn.clicked.connect(lambda _, n=name: self._pick_structure_color(n))
-            self._set_structure_button_color(color_btn, props["color"])
-            self.structure_color_buttons[name] = color_btn
-            self.structure_table.setCellWidget(row_index, 3, color_btn)
+                kutu = QCheckBox()
+                kutu.setChecked(bool(props.get("visible", True)))
+                kutu.stateChanged.connect(
+                    lambda state, n=name: self._toggle_structure(n, state))
+                self.structure_visibility_checks[name] = kutu
+                self.structure_tree.setItemWidget(alt, 1, self._ortala(kutu))
+
+                sarmal = QWidget()
+                yerlesim = QHBoxLayout(sarmal)
+                yerlesim.setContentsMargins(4, 0, 4, 0)
+                yerlesim.setSpacing(6)
+                surgu = QSlider(Qt.Horizontal)
+                surgu.setRange(0, 100)
+                surgu.setValue(int(props["opacity"] * 100))
+                etiket = QLabel(f"%{surgu.value()}")
+                etiket.setMinimumWidth(40)
+                surgu.valueChanged.connect(lambda v, n=name: self._set_structure_opacity(n, v))
+                surgu.valueChanged.connect(lambda v, l=etiket: l.setText(f"%{v}"))
+                yerlesim.addWidget(surgu, stretch=1)
+                yerlesim.addWidget(etiket)
+                self.structure_opacity_labels[name] = etiket
+                self.structure_opacity_sliders[name] = surgu
+                self.structure_tree.setItemWidget(alt, 2, sarmal)
+
+                renk_btn = QPushButton("🎨")
+                renk_btn.setFixedWidth(42)
+                renk_btn.setToolTip(f"{yapi_gorunen_ad(name)} rengini seç")
+                renk_btn.clicked.connect(lambda _, n=name: self._pick_structure_color(n))
+                self._set_structure_button_color(renk_btn, props["color"])
+                self.structure_color_buttons[name] = renk_btn
+                self.structure_tree.setItemWidget(alt, 3, renk_btn)
+
+            # Segment grupları katlanmış başlar: 18 satır paneli boğuyordu.
+            grup_item.setExpanded(not grup_anahtari.startswith("segment"))
 
         self._update_measurements(mesh_dir)
         self._switch_page("structures")
+
+    @staticmethod
+    def _ortala(widget):
+        """Onay kutusunu hücre içinde ortalar (ağaçta sola yapışıyordu)."""
+        sarmal = QWidget()
+        yerlesim = QHBoxLayout(sarmal)
+        yerlesim.setContentsMargins(0, 0, 0, 0)
+        yerlesim.setAlignment(Qt.AlignCenter)
+        yerlesim.addWidget(widget)
+        return sarmal
 
     def on_open_vr(self):
         """Sahneyi sistem tarayıcısında WebXR (VR) modunda açar.
@@ -1980,14 +2161,23 @@ class LungViewerApp(QMainWindow):
         )
         if not filepath:
             return
+        self._kesit_analizini_baslat(filepath)
 
+    def _kesit_analizini_baslat(self, filepath: str):
+        """2B kesit analizini başlatır (dosya seçimi olmadan).
+
+        Hem '2B Kesit Analizi' tuşu hem de detaylı sahne tamamlandığında
+        otomatik olarak buradan geçilir -- kullanıcının aynı görüntü için
+        ikinci kez tuşa basması gerekmesin diye.
+        """
         self._set_viewer_rendering(False)   # GPU'yu analize birak
         self._start_busy("2B kesit analizi yapılıyor...")
 
-        self.worker = Worker(predict_with_probability, self.cfg, filepath, self.device, self.model)
-        self.worker.finished.connect(lambda r: self._on_slices_done(r, filepath))
-        self.worker.error.connect(self._on_slices_error)
-        self.worker.start()
+        self.slice_worker = Worker(predict_with_probability, self.cfg, filepath,
+                                   self.device, self.model)
+        self.slice_worker.finished.connect(lambda r: self._on_slices_done(r, filepath))
+        self.slice_worker.error.connect(self._on_slices_error)
+        self.slice_worker.start()
 
     def _on_slices_done(self, result, filepath):
         self._stop_busy()
