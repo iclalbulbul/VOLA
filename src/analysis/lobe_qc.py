@@ -201,3 +201,101 @@ def ozet_metni(sonuc: dict) -> str:
     if not sonuc["uyarilar"]:
         return "Lob hacimleri beklenen aralıkta; belirgin bir tutarsızlık yok."
     return "\n".join("• " + u for u in sonuc["uyarilar"])
+
+
+# ---------------------------------------------------------------------------
+# Eksik lobun MODELLENMESİ
+# ---------------------------------------------------------------------------
+#
+# Denetim bir lobu "yok denecek kadar küçük" diye işaretlediğinde uyarı vermek
+# YETMEZ: sahnede o lob yine de çizilir ve kullanıcı olmayan bir organı görür.
+# Model, gördüğü anatomiyi göstermeli.
+#
+# NE SİLİNİR, NE SİLİNMEZ
+# -----------------------
+# O vokseller BOŞ DEĞİLDİR. Ölçüldü: rezeksiyonlu hastada beş lobun da ortalama
+# yoğunluğu normal parankim değerinde (-685..-774 HU). Yani ağ boşluğu
+# boyamıyor, komşu lobun genişlemiş GERÇEK dokusunu yanlış etiketliyor.
+#
+# Ayrı bir deneyle doğrulandı (scripts/goruntuye_uyuyor_mu.py): sağlam bir
+# hastanın BT'sinde bir lobun bölgesi yumuşak dokuya boyandığında ağın o
+# bölgede ürettiği hacim 660 cm³ -> 22 cm³'e düşüyor (-%97). Yani ağ görüntüyü
+# takip ediyor; sorun uydurulmuş doku değil, YANLIŞ ETİKETLENMİŞ gerçek doku.
+#
+# Bu yüzden vokseller SİLİNMEZ, komşu loba DEVREDİLİR. Silmek, var olan dokuyu
+# ekrandan kaldırmak olurdu -- olmayan lobu çizmek kadar yanıltıcı.
+#
+# Sonuç: sahnede çıkarılmış lob yoktur, kalan taraf tek bir genişlemiş lob
+# olarak görünür -- gerçek durum budur.
+
+# Aynı taraftaki devir sırası: bayraklanan lob, listedeki ilk sağlam komşuya
+# devredilir. Sıra anatomik komşuluğa göre (üst<->orta<->alt).
+DEVIR_KOMSULARI = {
+    "lung_upper_lobe_left":   ["lung_lower_lobe_left"],
+    "lung_lower_lobe_left":   ["lung_upper_lobe_left"],
+    "lung_upper_lobe_right":  ["lung_middle_lobe_right", "lung_lower_lobe_right"],
+    "lung_middle_lobe_right": ["lung_upper_lobe_right", "lung_lower_lobe_right"],
+    "lung_lower_lobe_right":  ["lung_middle_lobe_right", "lung_upper_lobe_right"],
+}
+
+
+def eksik_loblari_devret(seg_dir: str, denetim: dict) -> dict:
+    """Saptanmayan lobun vokselerini komşusuna devreder, maskeleri yazar.
+
+    Yalnızca BEKLENENDEN KÜÇÜK (z < -Z_ESIGI) loblar işlenir; büyük çıkan bir
+    lob rezeksiyon değil telafi edici genişleme ya da farklı bir patolojidir ve
+    silinmesi yanlış olur.
+
+    Maske dosyaları YERİNDE güncellenir, çünkü bronkopulmoner segmentler de bu
+    dosyalardan üretiliyor -- düzeltme segmentlere de taşınsın diye.
+
+    Döndürür: {"devredilen": [...], "notlar": [...]}
+    """
+    import numpy as np
+
+    devredilen, notlar = [], []
+    kucukler = [l for l in denetim.get("loblar", [])
+                if l.get("supheli") and l["z"] < 0]
+    if not kucukler:
+        return {"devredilen": [], "notlar": []}
+
+    saglamlar = {l["ad"] for l in denetim.get("loblar", []) if not l.get("supheli")}
+
+    for lob in kucukler:
+        ad = lob["ad"]
+        hedef = next((k for k in DEVIR_KOMSULARI.get(ad, []) if k in saglamlar), None)
+        if hedef is None:
+            notlar.append(
+                f"{LOB_ADI[ad]} saptanmadı ama devredilecek sağlam komşu "
+                f"bulunamadı; maskeye dokunulmadı."
+            )
+            continue
+
+        kaynak_yolu = os.path.join(seg_dir, ad + ".nii.gz")
+        hedef_yolu = os.path.join(seg_dir, hedef + ".nii.gz")
+        if not (os.path.isfile(kaynak_yolu) and os.path.isfile(hedef_yolu)):
+            continue
+
+        kaynak_nii = nib.load(kaynak_yolu)
+        hedef_nii = nib.load(hedef_yolu)
+        kaynak = np.asarray(kaynak_nii.dataobj) > 0.5
+        hedef_maske = np.asarray(hedef_nii.dataobj) > 0.5
+
+        birlesik = (hedef_maske | kaynak).astype(np.uint8)
+        bos = np.zeros_like(birlesik)
+
+        nib.save(nib.Nifti1Image(birlesik, hedef_nii.affine, hedef_nii.header),
+                 hedef_yolu)
+        nib.save(nib.Nifti1Image(bos, kaynak_nii.affine, kaynak_nii.header),
+                 kaynak_yolu)
+
+        devredilen.append({"lob": ad, "etiket": LOB_ADI[ad],
+                           "hedef": hedef, "hedef_etiket": LOB_ADI[hedef],
+                           "hacim_cm3": lob["hacim_cm3"], "z": lob["z"]})
+        notlar.append(
+            f"{LOB_ADI[ad]} saptanmadı (beklenenin {lob['z']:+.1f} standart "
+            f"sapma altında). Modelde GÖSTERİLMİYOR; o bölgedeki doku "
+            f"{LOB_ADI[hedef]}'a dahil edildi."
+        )
+
+    return {"devredilen": devredilen, "notlar": notlar}

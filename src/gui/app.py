@@ -1658,8 +1658,25 @@ class LungViewerApp(QMainWindow):
         # mesh üretiminden ÖNCE yapılır ki hata durumunda bile sonuç elimizde
         # olsun; segmentasyon dosyaları bu aşamada diskte hazırdır.
         try:
-            from src.analysis.lobe_qc import denetle
+            from src.analysis.lobe_qc import denetle, eksik_loblari_devret
             lob_denetimi = denetle(filepath, totalseg_dir)
+
+            # UYARMAK YETMEZ -- MODELİ DÜZELT.
+            # Saptanmayan lobun maskesi komşusuna devredilir ve kendisi
+            # boşaltılır. Bu, mesh üretiminden ve segment çıkarımından ÖNCE
+            # yapılmalı: ikisi de bu .nii.gz dosyalarını okuyor, dolayısıyla
+            # düzeltme hem 3B sahneye hem segmentlere taşınıyor.
+            duzeltme = {"devredilen": [], "notlar": []}
+            if self.cfg.get("visualization", {}).get("eksik_lob_duzelt", True):
+                duzeltme = eksik_loblari_devret(totalseg_dir, lob_denetimi)
+            lob_denetimi["duzeltme"] = duzeltme
+            if duzeltme["notlar"]:
+                lob_denetimi.setdefault("uyarilar", [])
+                # Düzeltme notları uyarıların BAŞINA eklenir: kullanıcının ilk
+                # görmesi gereken şey modelde neyin değiştiği.
+                lob_denetimi["uyarilar"] = duzeltme["notlar"] + lob_denetimi["uyarilar"]
+                for not_ in duzeltme["notlar"]:
+                    print(f"[LOB DÜZELTME] {not_}")
         except Exception as error:      # denetim asla sahne üretimini engellememeli
             print(f"Lob denetimi yapılamadı: {error}")
             lob_denetimi = {"loblar": [], "uyarilar": [], "taraf": None}

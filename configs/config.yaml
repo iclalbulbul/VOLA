@@ -74,6 +74,23 @@ visualization:
   # Sahne suresine hasta basina yaklasik 4 dakika ekler; kapatmak icin false.
   bronkopulmoner_segmentler: true
 
+  # Saptanmayan lobu modelden CIKAR (yalnizca uyarmakla yetinme).
+  #
+  # TotalSegmentator'in altindaki ag "burada lob yok" diyemez; rezeksiyon
+  # gecirmis hastada komsu lobun genislemis GERCEK dokusunu cikarilmis lobun
+  # etiketiyle isaretler ve olmayan lob sahnede sapasaglam gorunur.
+  #
+  # Bu secenek acikken lob hacim denetimi (src/analysis/lobe_qc.py) bir lobu
+  # beklenenin 3 standart sapma ALTINDA bulursa o lobun maskesi bosaltilir ve
+  # vokselleri ayni taraftaki saglam komsuya devredilir. Vokseller SILINMEZ --
+  # olculdu, o doku gercek (ortalama -685..-774 HU, normal parankim degeri);
+  # silmek var olan dokuyu ekrandan kaldirmak olurdu.
+  #
+  # Duzeltme mesh ve segment uretiminden ONCE yapilir, yani hem 3B sahneye
+  # hem bronkopulmoner segmentlere tasinir. Ham segmentasyon ciktisi gormek
+  # isteniyorsa false yapin.
+  eksik_lob_duzelt: true
+
   # Şu an eğitilmiş, tek-sınıflı (arka plan=0, tümör=1) modelin çıktısı için:
   tumor_only_structures:
     tumor: {label_value: 1, color: [1.0, 0.0, 0.0], opacity: 1.0}
