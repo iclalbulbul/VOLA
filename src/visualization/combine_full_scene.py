@@ -125,17 +125,42 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
     else:
         print("[UYARI] Boyut uyuşmazlığı -- tümör sahneye eklenemedi. Bu durumu birlikte inceleyelim.")
 
-    export_all_structures(combined, spacing, structures_cfg, mesh_output_dir)
-
+    # --- Bronkopulmoner segmentler ------------------------------------------
+    # SAHNEDE LOB YOKTUR. Segmentler lobları TAM OLARAK böldüğü için ikisi
+    # birlikte gösterildiğinde akciğerin hacmi iki kez kaplanıyordu: ışık
+    # fazladan 18 yarı saydam kabuktan geçiyor, sahne sütlü bir pusa dönüşüyor
+    # ve damar ağaçları kayboluyordu. Aynı GLB segmentler hariç tutularak
+    # renderlendiğinde sahne tertemiz çıkıyor -- fark tamamen bu katmandan
+    # geliyordu.
+    #
+    # Lob bilgisi kaybolmuyor: her segment kendi lobunun renk ailesinden
+    # boyanıyor ve Yapılar panelinde lobuna göre gruplanıyor. Lob maskeleri
+    # ayrıca lob hacim denetiminde ve tümör konum ölçümünde kullanılmaya
+    # devam ediyor -- oralar görselleştirmeden bağımsız.
+    segment_cfg = {}
     if cfg.get("visualization", {}).get("bronkopulmoner_segmentler", True):
         try:
-            structures_cfg.update(_segmentleri_ekle(
+            segment_cfg = _segmentleri_ekle(
                 totalseg_output_dir, mesh_output_dir, spacing, ref_shape
-            ))
+            )
         except Exception as hata:
             # Segment çıkarımı sahnenin geri kalanını asla engellememeli:
-            # loblar, damarlar ve tümör zaten üretilmiş durumda.
+            # damarlar ve tümör zaten hazır, loblar da yedek olarak kalır.
             print(f"[UYARI] Bronkopulmoner segmentler eklenemedi: {hata}")
+
+    if segment_cfg:
+        # Segmentler üretildi: loblar sahneden çıkarılır, mesh'leri de
+        # üretilmez (beşi birden yarım milyon üçgenlik dosyalar).
+        atilan = [ad for ad in structures_cfg if "lobe" in ad]
+        for ad in atilan:
+            structures_cfg.pop(ad)
+        print(f"  {len(atilan)} lob sahneden çıkarıldı; akciğeri "
+              f"{len(segment_cfg)} segment temsil ediyor.")
+    else:
+        print("[UYARI] Segment üretilemedi -- akciğer loblarla gösterilecek.")
+
+    export_all_structures(combined, spacing, structures_cfg, mesh_output_dir)
+    structures_cfg.update(segment_cfg)
 
     return structures_cfg, model
 
@@ -193,9 +218,12 @@ def _segmentleri_ekle(totalseg_output_dir: str, mesh_output_dir: str,
             segment_cfg[ad] = {
                 "label_value": kayit["kod"],
                 "color": _segment_rengi(lob, sira, len(kayitlar)),
-                # Segmentler loblarla aynı hacmi kapladığından varsayılan olarak
-                # loblardan daha saydam; kullanıcı panelden tek tek açabilir.
-                "opacity": 0.18,
+                # Segmentler artık akciğerin KENDİSİNİ temsil ediyor (loblar
+                # sahneden çıkarıldı), bu yüzden eski lob saydamlığıyla aynı
+                # değerde ve açık başlıyorlar. Önceki %18, loblarla üst üste
+                # bindikleri dönemden kalmaydı.
+                "opacity": 0.28,
+                "visible": True,
             }
 
     # Segmentler ikincil yapı: seyreltilerek üretilir. 0,85 ölçümle seçildi --

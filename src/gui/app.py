@@ -782,32 +782,48 @@ class LungViewerApp(QMainWindow):
         bar.addWidget(self.status_hint)
 
     def _apply_default_layout(self):
-        """Varsayılan panel yerleşimi: sol İşlemler, sağ Yapılar+3B sekmeli,
-        alt 2B Kesitler, Yardım gizli."""
+        """Varsayılan panel yerleşimi.
+
+        SOL: 2B Kesitler (axial/coronal/sagittal ALT ALTA) ve altında İşlemler
+        ORTA: 3B sahne
+        SAĞ: Yapılar
+
+        Kesitler önce altta, üç görüntü YAN YANA duruyordu. İki sorun vardı:
+        alttaki şerit 3B sahneyi eziyordu ve yan yana dizilen üç kare pencere
+        genişliğini paylaştığı için her biri küçük kalıyordu. Solda dikey
+        sütunda alt alta dizilince her kesit panelin tam genişliğini kullanıyor.
+        """
         for key, dock in self.docks.items():
             dock.setFloating(False)
             dock.show()
 
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.docks["slices2d"])
         self.addDockWidget(Qt.LeftDockWidgetArea, self.docks["file"])
         self.addDockWidget(Qt.RightDockWidgetArea, self.docks["structures"])
-        self.addDockWidget(Qt.BottomDockWidgetArea, self.docks["slices2d"])
         self.addDockWidget(Qt.LeftDockWidgetArea, self.docks["help"])
+
+        # Sol sütunda kesitler üstte, İşlemler altında.
+        self.splitDockWidget(self.docks["slices2d"], self.docks["file"], Qt.Vertical)
 
         self.docks["help"].hide()
 
-        # resizeDocks, panelin minimumSizeHint'ini aşamaz. 2B kesit paneli üç
-        # görüntü içerdiği için doğal olarak çok yüksek geliyor ve merkezdeki
-        # 3B sahneyi eziyordu; alt sınırını burada düşürüyoruz.
+        # resizeDocks, panelin minimumSizeHint'ini aşamaz; kesit paneli üç
+        # görüntü içerdiği için doğal olarak çok büyük geliyor ve merkezdeki
+        # 3B sahneyi eziyordu. Alt sınırları burada düşürülüyor.
         slice_widget = self.docks["slices2d"].widget()
         if slice_widget is not None:
-            slice_widget.setMinimumHeight(200)
+            slice_widget.setMinimumHeight(240)
+            slice_widget.setMinimumWidth(330)
         for panel in getattr(self, "slice_panels", {}).values():
-            panel.setMinimumHeight(150)
+            panel.setMinimumHeight(140)
+            panel.setMinimumWidth(200)
 
         self.resizeDocks(
-            [self.docks["file"], self.docks["structures"]], [300, 360], Qt.Horizontal
+            [self.docks["slices2d"], self.docks["structures"]], [400, 360], Qt.Horizontal
         )
-        self.resizeDocks([self.docks["slices2d"]], [260], Qt.Vertical)
+        self.resizeDocks(
+            [self.docks["slices2d"], self.docks["file"]], [700, 260], Qt.Vertical
+        )
 
     def _build_file_page(self):
         page = QWidget()
@@ -819,21 +835,18 @@ class LungViewerApp(QMainWindow):
         file_layout = QVBoxLayout(file_group)
         file_layout.setSpacing(10)
 
-        self.convert_btn = QPushButton("🔄 DICOM → NIfTI Dönüştür")
-        self.convert_btn.setToolTip(
-            "Hastaneden gelen DICOM serisini uygulamanın kullandığı .nii.gz\n"
-            "formatına çevirir"
-        )
-        self.convert_btn.clicked.connect(self.on_convert_dicom)
-        file_layout.addWidget(self.convert_btn)
-
+        # TEK TUS. Daha once uc tus vardi: "DICOM -> NIfTI Donustur",
+        # "Detayli Sahne Olustur" ve "2B Kesit Analizi" -- kullanici ayni
+        # goruntu icin ucune sirayla basmak zorundaydi. Artik:
+        #   - donusum gerekiyorsa sessizce yapilir (_nifti_ye_cevir)
+        #   - 2B kesitler sahne bitince kendiliginden yuklenir
         self.load_advanced_btn = QPushButton("🫁 Detaylı Sahne Oluştur")
+        self.load_advanced_btn.setToolTip(
+            "BT görüntüsünü seçin: NIfTI, DICOM serisi (.dcm), NRRD veya MHA.\n"
+            "Gereken dönüştürme kendiliğinden yapılır; 2B kesitler de üretilir."
+        )
         self.load_advanced_btn.clicked.connect(self.on_load_advanced_scene)
         file_layout.addWidget(self.load_advanced_btn)
-
-        self.load_slices_btn = QPushButton("🩻 2B Kesit Analizi")
-        self.load_slices_btn.clicked.connect(self.on_load_slices)
-        file_layout.addWidget(self.load_slices_btn)
 
         self.report_btn = QPushButton("📄 PDF Rapor Oluştur")
         self.report_btn.clicked.connect(self.on_export_report)
@@ -867,7 +880,9 @@ class LungViewerApp(QMainWindow):
         normal_layout = QVBoxLayout(normal_page)
         normal_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.slice_splitter = QSplitter(Qt.Horizontal)
+        # DIKEY: kesitler sol sutunda alt alta dizilir. Yan yanayken uc kare
+        # panel genisligini paylasiyor ve her biri kucuk kaliyordu.
+        self.slice_splitter = QSplitter(Qt.Vertical)
         self.slice_splitter.setChildrenCollapsible(False)
 
         self.slice_panels = {
@@ -1050,12 +1065,6 @@ class LungViewerApp(QMainWindow):
         viewer_toolbar = QHBoxLayout()
         viewer_toolbar.setContentsMargins(0, 0, 0, 0)
         viewer_toolbar.setSpacing(4)
-        self.export_glb_btn = QPushButton("GLB Oluştur ve Görüntüle")
-        self.export_glb_btn.setFixedHeight(28)
-        self.export_glb_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.export_glb_btn.clicked.connect(self.on_export_glb)
-        viewer_toolbar.addWidget(self.export_glb_btn)
-
         # Kullanıcı modeli istediği açıya/ayara getirdikten sonra görüntü yakalar;
         # rapora bu yakalananlar girer.
         self.capture_btn = QPushButton("📷 Görüntü Yakala")
@@ -1153,36 +1162,32 @@ class LungViewerApp(QMainWindow):
             QTimer.singleShot(400, self._ensure_viewer_loaded)
 
     def _create_slice_toolbar(self):
+        """Kesit araç çubuğu.
+
+        Altı tuş tek sıradayken sol sütunda yazılar kesiliyordu ("Gezinme"
+        -> "zın"). Panel genişliğini altı tuşa göre ayarlamak sol sütunu
+        gereksiz şişiriyor, bu yüzden tuşlar 3+3 olarak iki satıra alındı:
+        yazılar tam görünüyor ve panel dar kalabiliyor.
+        """
         tool_bar = QFrame()
-        tool_layout = QHBoxLayout(tool_bar)
-        tool_layout.setContentsMargins(10, 10, 10, 10)
-        tool_layout.setSpacing(8)
+        tool_layout = QGridLayout(tool_bar)
+        tool_layout.setContentsMargins(10, 8, 10, 8)
+        tool_layout.setSpacing(6)
 
-        browse_btn = QPushButton("Gezinme")
-        browse_btn.clicked.connect(lambda: self._set_slice_tool_mode("browse"))
-        tool_layout.addWidget(browse_btn)
+        tuslar = [
+            ("Gezinme", lambda: self._set_slice_tool_mode("browse")),
+            ("Cetvel", lambda: self._set_slice_tool_mode("measure")),
+            ("İşaretleme", lambda: self._set_slice_tool_mode("marker")),
+            ("Sığdır", self._fit_all_slices),
+            ("Sıfırla", self._reset_modern_view),
+            ("Temizle", self._clear_all_overlays),
+        ]
+        for i, (etiket, islev) in enumerate(tuslar):
+            btn = QPushButton(etiket)
+            btn.setMinimumWidth(92)
+            btn.clicked.connect(lambda _, f=islev: f())
+            tool_layout.addWidget(btn, i // 3, i % 3)
 
-        measure_btn = QPushButton("Cetvel")
-        measure_btn.clicked.connect(lambda: self._set_slice_tool_mode("measure"))
-        tool_layout.addWidget(measure_btn)
-
-        mark_btn = QPushButton("Isaretleme")
-        mark_btn.clicked.connect(lambda: self._set_slice_tool_mode("marker"))
-        tool_layout.addWidget(mark_btn)
-
-        fit_btn = QPushButton("Sigdir")
-        fit_btn.clicked.connect(self._fit_all_slices)
-        tool_layout.addWidget(fit_btn)
-
-        reset_btn = QPushButton("Sifirla")
-        reset_btn.clicked.connect(self._reset_modern_view)
-        tool_layout.addWidget(reset_btn)
-
-        clear_btn = QPushButton("Temizle")
-        clear_btn.clicked.connect(self._clear_all_overlays)
-        tool_layout.addWidget(clear_btn)
-
-        tool_layout.addStretch()
         return tool_bar
 
     def _build_help_page(self):
@@ -1323,12 +1328,17 @@ class LungViewerApp(QMainWindow):
     # --- Kategoriler ---------------------------------------------------------
     # Yapı adından hangi gruba gireceğini belirler. Grup sırası panelde
     # görünen sıradır.
+    # "loblar" grubu normalde BOŞ gelir: akciğer sahnede bronkopulmoner
+    # segmentlerle temsil ediliyor, loblar çıkarıldı (ikisi aynı hacmi iki
+    # kez kaplayıp sahneyi puslandırıyordu). Grup yine de listede duruyor,
+    # çünkü segment üretimi başarısız olursa sahne loblara düşüyor ve o
+    # durumda panelde görünmeleri gerekiyor.
     YAPI_GRUPLARI = [
-        ("loblar", "🫁  Akciğer lobları"),
+        ("segment_sag", "🫁  Sağ akciğer — segmentler"),
+        ("segment_sol", "🫁  Sol akciğer — segmentler"),
         ("yollar", "🩸  Hava yolu ve damarlar"),
         ("tumor", "🔴  Tümör"),
-        ("segment_sag", "🟩  Segmentler — sağ"),
-        ("segment_sol", "🟪  Segmentler — sol"),
+        ("loblar", "🧩  Akciğer lobları (yedek)"),
     ]
 
     @staticmethod
@@ -1367,27 +1377,30 @@ class LungViewerApp(QMainWindow):
         Her önayar (görünür mü, saydamlık) çiftlerini grup bazında kurar.
         None saydamlık = o grubun saydamlığına dokunma.
         """
+        # Akciğeri SEGMENTLER temsil ediyor (loblar sahneden çıkarıldı), bu
+        # yüzden her önayarda segment grupları açık kalır -- kapatmak akciğeri
+        # tamamen yok ederdi. Değişen şey saydamlıkları.
         onayarlar = {
             # grup           -> (görünür, saydamlık %)
             "genel": {
-                "loblar": (True, 28), "yollar": (True, 35),
-                "tumor": (True, 100), "segment_sag": (False, None),
-                "segment_sol": (False, None),
+                "segment_sag": (True, 28), "segment_sol": (True, 28),
+                "yollar": (True, 35), "tumor": (True, 100),
+                "loblar": (False, None),
             },
             "segmentler": {
-                "loblar": (False, None), "yollar": (False, None),
-                "tumor": (True, 100), "segment_sag": (True, 100),
-                "segment_sol": (True, 100),
+                "segment_sag": (True, 100), "segment_sol": (True, 100),
+                "yollar": (False, None), "tumor": (True, 100),
+                "loblar": (False, None),
             },
             "damarsiz": {
-                "loblar": (True, 28), "yollar": (False, None),
-                "tumor": (True, 100), "segment_sag": (False, None),
-                "segment_sol": (False, None),
+                "segment_sag": (True, 35), "segment_sol": (True, 35),
+                "yollar": (False, None), "tumor": (True, 100),
+                "loblar": (False, None),
             },
             "tumor": {
-                "loblar": (True, 12), "yollar": (True, 15),
-                "tumor": (True, 100), "segment_sag": (False, None),
-                "segment_sol": (False, None),
+                "segment_sag": (True, 10), "segment_sol": (True, 10),
+                "yollar": (True, 15), "tumor": (True, 100),
+                "loblar": (False, None),
             },
         }
         ayar = onayarlar.get(anahtar)
@@ -1463,70 +1476,58 @@ class LungViewerApp(QMainWindow):
     # on_load_advanced_scene -> build_combined_scene yapiyor: tumor tahmini
     # + TotalSegmentator yapilarini TEK sahnede uretiyor.
 
-    def on_convert_dicom(self):
-        """DICOM serisini (veya tek görüntü dosyasını) .nii.gz'ye çevirir."""
-        choice = QMessageBox.question(
-            self, "Kaynak seçin",
-            "Dönüştürülecek görüntü nasıl duruyor?\n\n"
-            "• KLASÖR:  DICOM serisi (çok sayıda .dcm dosyası)\n"
-            "• DOSYA:   tek bir görüntü dosyası (.dcm, .nrrd, .mha ...)",
-            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
-        )
-        if choice == QMessageBox.Cancel:
-            return
+    def _nifti_ye_cevir(self, secilen: str):
+        """Secilen dosyayi gerekiyorsa NIfTI'ye cevirip yolunu dondurur.
 
-        if choice == QMessageBox.Yes:
-            source = QFileDialog.getExistingDirectory(self, "DICOM Klasörünü Seç")
-        else:
-            source, _ = QFileDialog.getOpenFileName(
-                self, "Görüntü Dosyasını Seç", "",
-                "Tıbbi Görüntüler (*.dcm *.ima *.nrrd *.nhdr *.mha *.mhd *.nii *.nii.gz);;"
-                "Tüm Dosyalar (*)",
-            )
-        if not source:
-            return
+        NIfTI zaten ise dokunmadan dondurur. DICOM (.dcm/.ima) secildiyse
+        dosyanin bulundugu KLASORUN tamami bir seri olarak cevrilir -- tek
+        bir .dcm tek dilimdir, hacim ancak seriden kurulur. Diger formatlar
+        (.nrrd/.mha) tek dosya olarak cevrilir.
 
-        output_dir = os.path.join(BASE_DIR, "data", "converted")
-        self._start_busy("Görüntü dönüştürülüyor...")
+        Donusum ana is parcaciginda yapilir: saniyeler suruyor ve kullanici
+        zaten dosya sectigi an bekliyor. Hata olursa None doner.
+        """
+        uzanti = secilen.lower()
+        if uzanti.endswith(".nii") or uzanti.endswith(".nii.gz"):
+            return secilen
 
-        def work(src, out):
-            from src.io_tools.dicom_import import convert
+        from src.io_tools.dicom_import import convert
 
-            return convert(src, out)
+        kaynak = os.path.dirname(secilen) if uzanti.endswith((".dcm", ".ima")) else secilen
+        hedef = os.path.join(BASE_DIR, "data", "converted")
+        self._start_busy("Görüntü NIfTI'ye dönüştürülüyor...")
+        try:
+            uretilen = convert(kaynak, hedef)
+        except Exception as hata:
+            self._stop_busy()
+            QMessageBox.critical(self, "Dönüştürme hatası",
+                                 f"Görüntü dönüştürülemedi:\n{hata}")
+            return None
+        finally:
+            self._stop_busy()
 
-        self.worker = Worker(work, source, output_dir)
-        self.worker.finished.connect(self._on_convert_done)
-        self.worker.error.connect(self._on_convert_error)
-        self.worker.start()
+        if not uretilen:
+            QMessageBox.warning(self, "Dönüştürme", "Dönüştürülebilir görüntü bulunamadı.")
+            return None
 
-    def _on_convert_done(self, paths):
-        self._stop_busy()
-        from src.io_tools.dicom_import import describe
+        if len(uretilen) == 1:
+            self.status_label.setText(
+                f"Dönüştürüldü: {os.path.basename(uretilen[0])}")
+            return uretilen[0]
 
-        lines = [f"• {os.path.basename(p)}   ({describe(p)})" for p in paths]
-        folder = os.path.dirname(paths[0])
+        # Birden fazla seri cikti: hangisinin analiz edilecegini kullanici secsin.
+        from PyQt5.QtWidgets import QInputDialog
+        secenekler = [os.path.basename(p) for p in uretilen]
+        secim, tamam = QInputDialog.getItem(
+            self, "Seri seçin",
+            f"{len(uretilen)} seri bulundu. Hangisi analiz edilsin?",
+            secenekler, 0, False)
+        if not tamam:
+            return None
+        return uretilen[secenekler.index(secim)]
 
-        message = QMessageBox(self)
-        message.setWindowTitle("Dönüştürme tamamlandı")
-        message.setIcon(QMessageBox.Information)
-        message.setText(f"{len(paths)} görüntü dönüştürüldü:\n\n" + "\n".join(lines))
-        message.setInformativeText(f"Klasör: {folder}\n\nŞimdi analiz edilsin mi?")
-        analyse = message.addButton("Detaylı Sahne Oluştur", QMessageBox.AcceptRole)
-        message.addButton("Kapat", QMessageBox.RejectRole)
-        message.exec_()
 
-        self.status_label.setText(
-            f"{len(paths)} görüntü dönüştürüldü: {os.path.basename(paths[0])}"
-        )
 
-        if message.clickedButton() is analyse:
-            # Birden fazla seri üretildiyse kullanıcı hangisini işleyeceğini seçsin.
-            self.on_load_advanced_scene(preset_path=paths[0] if len(paths) == 1 else None,
-                                        start_dir=folder)
-
-    def _on_convert_error(self, message: str):
-        self._stop_busy()
-        QMessageBox.critical(self, "Dönüştürme hatası", message)
 
     def on_load_advanced_scene(self, preset_path: str = None, start_dir: str = ""):
         # preset_path: dönüştürme sonrası doğrudan o dosyayla devam etmek için.
@@ -1534,11 +1535,24 @@ class LungViewerApp(QMainWindow):
         if isinstance(preset_path, str) and os.path.exists(preset_path):
             filepath = preset_path
         else:
+            # TEK GIRIS NOKTASI: ayri bir "DICOM -> NIfTI Donustur" tusu vardi
+            # ve kullanici once onu, sonra bunu calistirmak zorundaydi. Artik
+            # hangi format secilirse secilsin gereken donusum burada, sessizce
+            # yapiliyor. DICOM serisi icin klasordeki HERHANGI bir .dcm
+            # secilmesi yeterli -- Qt'nin dosya secicisi klasor secemiyor,
+            # serinin tamami dosyanin bulundugu klasorden okunuyor.
             filepath, _ = QFileDialog.getOpenFileName(
                 self, "BT Görüntüsü Seç",
                 start_dir if isinstance(start_dir, str) else "",
-                "NIfTI Dosyaları (*.nii.gz *.nii)",
+                "Tıbbi Görüntüler (*.nii *.nii.gz *.dcm *.ima *.nrrd *.nhdr *.mha *.mhd);;"
+                "NIfTI (*.nii *.nii.gz);;"
+                "DICOM (*.dcm *.ima);;"
+                "Tüm Dosyalar (*)",
             )
+        if not filepath:
+            return
+
+        filepath = self._nifti_ye_cevir(filepath)
         if not filepath:
             return
 
@@ -2042,27 +2056,6 @@ class LungViewerApp(QMainWindow):
         if hasattr(self, "clip_axis"):
             self._apply_clip_plane()
 
-    def on_export_glb(self):
-        if not hasattr(self, "_last_scene_structures_cfg"):
-            QMessageBox.warning(self, "Uyarı", "Önce 'Detaylı Sahne Oluştur' ile bir sahne üretmelisiniz.")
-            return
-
-        try:
-            os.makedirs(SCENE_EXPORT_DIR, exist_ok=True)
-            output_path = os.path.join(SCENE_EXPORT_DIR, SCENE_GLB_NAME)
-
-            export_scene_as_gltf(self._last_scene_mesh_dir, self._last_scene_structures_cfg, output_path)
-            self._scene_ready = True
-            self._send_glb_to_viewer()
-
-            QMessageBox.information(
-                self, "Başarılı",
-                f"Sahne kaydedildi ve 3B görüntüleyiciye aktarıldı.\n\n"
-                f"Dosya: {output_path}\n"
-                f"Adres: http://localhost:8766/model/{SCENE_GLB_NAME}"
-            )
-        except Exception as e:
-            QMessageBox.critical(self, "Hata", f"Dışa aktarma sırasında hata:\n{e}")
 
     def _start_viewer_server(self, directory: str, port: int = 8766):
         """Three.js görüntüleyicisini yerel HTTP üzerinden yayınlar.
@@ -2155,13 +2148,6 @@ class LungViewerApp(QMainWindow):
         script = "if (window.loadScene) { window.loadScene(%r); }" % ("model/" + SCENE_GLB_NAME)
         self.viewer_webview.page().runJavaScript(script)
 
-    def on_load_slices(self):
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "BT Görüntüsü Seç", "", "NIfTI Dosyaları (*.nii.gz *.nii)"
-        )
-        if not filepath:
-            return
-        self._kesit_analizini_baslat(filepath)
 
     def _kesit_analizini_baslat(self, filepath: str):
         """2B kesit analizini başlatır (dosya seçimi olmadan).
