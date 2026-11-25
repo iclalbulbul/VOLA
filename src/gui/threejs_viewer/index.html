@@ -83,36 +83,15 @@ controls.mouseButtons = {
 // Sağ tıkta tarayıcı bağlam menüsü açılmasın, pan kesilmesin.
 renderer.domElement.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
-/* SERBEST DÖNDÜRME
+/* DÖNDÜRME: OrbitControls'ün standart davranışı korunur.
  *
- * OrbitControls kamerayı sabit bir "yukarı" ekseni (camera.up) etrafında
- * döndürür ve kutuplarda kilitlenir: kullanıcı yukarı sürüklemeye devam
- * etse de model tepe noktasında durur, akciğerin altına veya üstüne
- * geçilemez. Kullanıcı bunu "bir yerde kısıtlanıyor" diye bildirdi.
- *
- * Çözüm: döndürme sürerken camera.up'ı her karede kameranın KENDİ yukarı
- * eksenine yeniden oturtuyoruz. Böylece küresel koordinatların kutbu
- * kamerayla birlikte taşınıyor ve kilitlenecek bir kutup kalmıyor --
- * trackball davranışı. Yalnızca döndürme sırasında uygulanır; yakınlaştırma
- * ve kaydırmada uygulansaydı model yavaşça yana yatardı.
+ * Bir ara serbest (trackball) döndürme denendi: döndürme sürerken camera.up
+ * kameranın kendi yukarı eksenine yeniden oturtuluyor, böylece kutuplarda
+ * kilitlenme kalkıyordu. Teknik olarak çalıştı ama kullanıcı denedi ve
+ * DENETİMİ ZORLAŞTIRDIĞI için geri alındı: sabit bir yukarı ekseni olmayınca
+ * model yana yatıyor ve kullanıcı yönünü kaybediyor. Kutup kilidi aslında
+ * bir yön duygusu sağlıyor. Değiştirmeden önce bu denemeyi hatırla.
  */
-// Yalnızca SOL tuş döndürür (mouseButtons eşlemesi böyle). Sağ tuş kaydırır,
-// tekerlek yakınlaştırır -- onlarda up ekseni yeniden oturtulmamalı.
-let dondurmeSuruyor = false;
-renderer.domElement.addEventListener('pointerdown', function (e) {
-  dondurmeSuruyor = (e.button === 0);
-});
-window.addEventListener('pointerup', function () {
-  dondurmeSuruyor = false;
-});
-controls.addEventListener('end', function () {
-  dondurmeSuruyor = false;
-});
-controls.addEventListener('change', function () {
-  if (dondurmeSuruyor) {
-    camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-  }
-});
 
 /* -------------------------------------------------------------- aydınlatma */
 // PBR materyallerin "parlak/gerçekçi" görünmesi environment map'e bağlı.

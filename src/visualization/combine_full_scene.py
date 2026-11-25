@@ -91,7 +91,10 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
     # dusurmek. Ven ayrica varsayilan olarak kapali baslar: iki agac ust uste
     # gorsel gurultunun yarisini olusturuyor, kullanici panelden acabilir.
     opacities = {k: (0.28 if "lobe" in k else 0.35) for k in colors}
-    opacities["airway"] = 0.55          # hava yolu referans yapisi, biraz daha belirgin
+    # Hava yolu neredeyse opak: bronkopulmoner segmentler onun dallanmasindan
+    # turetildigi icin sahnedeki ANA REFERANS yapi. Kullanici "gozukmesi
+    # onemli" dedi; saydam birakildiginda segmentlerin icinde kayboluyordu.
+    opacities["airway"] = 0.95
     opacities["tumor"] = 1.0
 
     # Varsayilan olarak gizli baslayan yapilar (kullanici panelden acabilir).

@@ -1343,10 +1343,14 @@ class LungViewerApp(QMainWindow):
     # kez kaplayıp sahneyi puslandırıyordu). Grup yine de listede duruyor,
     # çünkü segment üretimi başarısız olursa sahne loblara düşüyor ve o
     # durumda panelde görünmeleri gerekiyor.
+    # Hava yolu DAMARLARDAN AYRI bir grup: varsayılan saydamlıkları çok
+    # farklı (hava yolu %95, damarlar %35) ve tek grup sürgüsü üçünü birden
+    # aynı değere çekip hava yolunu saydamlaştırıyordu.
     YAPI_GRUPLARI = [
         ("segment_sag", "🫁  Sağ akciğer — segmentler"),
         ("segment_sol", "🫁  Sol akciğer — segmentler"),
-        ("yollar", "🩸  Hava yolu ve damarlar"),
+        ("havayolu", "🌳  Hava yolu"),
+        ("damarlar", "🩸  Damarlar"),
         ("tumor", "🔴  Tümör"),
         ("loblar", "🧩  Akciğer lobları (yedek)"),
     ]
@@ -1361,7 +1365,9 @@ class LungViewerApp(QMainWindow):
             return "loblar"
         if name == "tumor":
             return "tumor"
-        return "yollar"
+        if name == "airway":
+            return "havayolu"
+        return "damarlar"
 
     def _grup_gorunurlugu(self, grup_anahtari: str, acik: bool):
         """Grup satırındaki onay kutusu: altındaki her yapıya uygular."""
@@ -1392,25 +1398,27 @@ class LungViewerApp(QMainWindow):
         # tamamen yok ederdi. Değişen şey saydamlıkları.
         onayarlar = {
             # grup           -> (görünür, saydamlık %)
+            # Hava yolu her önayarda AÇIK ve belirgin kalır: segmentler onun
+            # dallanmasından türetiliyor, sahnenin anatomik iskeleti o.
             "genel": {
                 "segment_sag": (True, 28), "segment_sol": (True, 28),
-                "yollar": (True, 35), "tumor": (True, 100),
-                "loblar": (False, None),
+                "havayolu": (True, 95), "damarlar": (True, 35),
+                "tumor": (True, 100), "loblar": (False, None),
             },
             "segmentler": {
                 "segment_sag": (True, 100), "segment_sol": (True, 100),
-                "yollar": (False, None), "tumor": (True, 100),
-                "loblar": (False, None),
+                "havayolu": (True, 95), "damarlar": (False, None),
+                "tumor": (True, 100), "loblar": (False, None),
             },
             "damarsiz": {
                 "segment_sag": (True, 35), "segment_sol": (True, 35),
-                "yollar": (False, None), "tumor": (True, 100),
-                "loblar": (False, None),
+                "havayolu": (True, 95), "damarlar": (False, None),
+                "tumor": (True, 100), "loblar": (False, None),
             },
             "tumor": {
                 "segment_sag": (True, 10), "segment_sol": (True, 10),
-                "yollar": (True, 15), "tumor": (True, 100),
-                "loblar": (False, None),
+                "havayolu": (True, 60), "damarlar": (True, 15),
+                "tumor": (True, 100), "loblar": (False, None),
             },
         }
         ayar = onayarlar.get(anahtar)
