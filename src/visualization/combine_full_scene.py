@@ -58,6 +58,26 @@ def _tumor_maskesini_temizle(tumor_mask, lob_birlesimi, min_bilesen: int = 20):
     return temiz
 
 
+def _tumor_olcumunu_yaz(mesh_output_dir: str, tumor_mask, spacing):
+    """Tumor hacmini VOKSELDEN olcup mesh klasorune yazar.
+
+    measurements.py bunu okur. Mesh'ten hesaplanan hacim yalnizca KAPALI
+    yuzeyde dogrudur; kucuk lezyonlarda marching cubes kapali yuzey
+    uretemiyor ve trimesh 0 donuyor.
+    """
+    import json
+
+    voksel_mm3 = float(np.prod(spacing))
+    sayi = int((tumor_mask == 1).sum())
+    os.makedirs(mesh_output_dir, exist_ok=True)
+    with open(os.path.join(mesh_output_dir, "tumor_olcum.json"), "w",
+              encoding="utf8") as f:
+        json.dump({"voksel": sayi, "voksel_mm3": voksel_mm3,
+                   "hacim_mm3": sayi * voksel_mm3}, f, ensure_ascii=False)
+    print(f"Tümör hacmi (voksel): {sayi:,} voksel = "
+          f"{sayi * voksel_mm3 / 1000:.2f} cm³")
+
+
 def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, device, model=None):
     tumor_mask, spacing, model = predict_full_resolution(cfg, image_path, device, model)
 
@@ -123,6 +143,11 @@ def build_combined_scene(cfg, image_path, totalseg_output_dir, mesh_output_dir, 
     if tumor_mask.shape == ref_shape:
         tumor_mask = _tumor_maskesini_temizle(tumor_mask, lob_birlesimi)
         combined[tumor_mask == 1] = tumor_label
+
+        # Hacmi VOKSELDEN yaz. measurements.py bunu okuyacak; mesh'ten
+        # hesaplanan hacim kapali olmayan yuzeylerde 0 donuyordu (gercek bir
+        # hastada rapor "Hacim 0,00 cm3 / cap 7,3 mm" yazdi).
+        _tumor_olcumunu_yaz(mesh_output_dir, tumor_mask, spacing)
         structures_cfg["tumor"] = {"label_value": tumor_label, "color": colors["tumor"], "opacity": opacities["tumor"]}
         print("Tümör başarıyla sahneye hizalandı.")
     else:

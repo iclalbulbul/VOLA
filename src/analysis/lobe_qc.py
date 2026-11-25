@@ -182,12 +182,19 @@ def denetle(ct_yolu: str, seg_dir: str) -> dict:
         )
 
     if uyarilar:
+        # NOT: bu metin eskiden "model çıkarılmış lobu VAR GİBİ gösterir"
+        # diyordu. Artık göstermiyor -- saptanmayan lob modelden çıkarılıp
+        # dokusu komşusuna devrediliyor (eksik_loblari_devret). Eski metin
+        # bırakılsaydı rapor kendi içinde çelişirdi: üstte "gösterilmiyor",
+        # altta "var gibi gösterir".
         uyarilar.append(
             "Hacim kaybının sebebi rezeksiyon (lobektomi/segmentektomi), tümör "
-            "veya atelektazi olabilir. Rezeksiyon geçirmiş akciğerde lob "
-            "segmentasyonu güvenilir değildir: model çıkarılmış lobu, komşu "
-            "lobun genişlemiş dokusunu etiketleyerek VAR GİBİ gösterir. "
-            "Sahnedeki lob sınırlarını tanısal amaçla kullanmayın."
+            "veya atelektazi olabilir; denetim bunları birbirinden ayırt edemez. "
+            "Saptanmayan lob modelden çıkarılmış ve o bölgedeki doku komşu loba "
+            "dahil edilmiştir, ancak kalan lobun İÇ sınırları yine de "
+            "yaklaşıktır: ağ, genişlemiş dokuyu nereye kadar hangi loba "
+            "sayacağını kesin bilemez. Lob ve segment sınırlarını tanısal amaçla "
+            "kullanmayın."
         )
 
     return {"loblar": sorted(loblar, key=lambda x: x["z"]),

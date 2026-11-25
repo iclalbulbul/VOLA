@@ -47,30 +47,9 @@ _konsolu_utf8_yap()
 # Yapı adlarının panelde görünen Türkçe karşılıkları. Ham adlar
 # (lung_upper_lobe_right, segment_sag_S1) tablo sütununda hem okunmuyor hem
 # de dar sütunda kırpılıyordu.
-YAPI_GORUNEN_AD = {
-    "lung_upper_lobe_right": "Sağ üst lob",
-    "lung_middle_lobe_right": "Sağ orta lob",
-    "lung_lower_lobe_right": "Sağ alt lob",
-    "lung_upper_lobe_left": "Sol üst lob",
-    "lung_lower_lobe_left": "Sol alt lob",
-    "airway": "Hava yolu",
-    "artery": "Arter",
-    "vein": "Ven",
-    "tumor": "Tümör",
-}
-
-
-def yapi_gorunen_ad(ad: str) -> str:
-    """Ham yapı adını panelde gösterilecek metne çevirir."""
-    if ad in YAPI_GORUNEN_AD:
-        return YAPI_GORUNEN_AD[ad]
-    if ad.startswith("segment_"):
-        # segment_sag_S1 -> "Sağ S1", segment_sol_S1_2 -> "Sol S1+2"
-        parcalar = ad.split("_", 2)
-        if len(parcalar) == 3:
-            taraf = "Sağ" if parcalar[1] == "sag" else "Sol"
-            return f"{taraf} {parcalar[2].replace('_', '+')}"
-    return ad
+# Yapi adi eslemesi notr bir modulde: PDF raporu da ayni adlari
+# kullanmali ve rapor modulu Qt'ye bagimli olmamali.
+from src.analysis.yapi_adlari import YAPI_GORUNEN_AD, yapi_gorunen_ad  # noqa: F401
 
 
 APP_TITLE = "VOLA"
@@ -1631,6 +1610,27 @@ class LungViewerApp(QMainWindow):
         mesh_dir = os.path.join(BASE_DIR, "outputs", "meshes_combined")
         os.makedirs(totalseg_dir, exist_ok=True)
         os.makedirs(mesh_dir, exist_ok=True)
+
+        # ÖNCEKİ HASTANIN ÇIKTILARI SİLİNİR.
+        #
+        # Klasör temizlenmiyordu ve her çalıştırma yalnızca ÜRETTİĞİ dosyaların
+        # üzerine yazıyordu. Eski dosyalar diskte kalıyor, ölçüm ve raporlama
+        # da onları okuyabiliyordu. Gerçek bir hastada görüldü: lob mesh'leri
+        # bir önceki günden, sol üst lobun segmentleri bir önceki
+        # çalıştırmadan kalmıştı.
+        #
+        # En tehlikeli hâli: tümörü OLMAYAN bir hastada önceki hastanın
+        # tumor.stl'i duruyor ve rapor onun ölçümünü bu hastaya yazıyor.
+        silinen = 0
+        for ad in os.listdir(mesh_dir):
+            if ad.endswith(".stl") or ad == "tumor_olcum.json":
+                try:
+                    os.remove(os.path.join(mesh_dir, ad))
+                    silinen += 1
+                except OSError:
+                    pass
+        if silinen:
+            print(f"Önceki çalıştırmadan {silinen} dosya temizlendi.")
 
         totalseg = self._totalsegmentator_command()
         for task in ("total", "lung_vessels"):

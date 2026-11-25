@@ -54,6 +54,7 @@ def build_report_html(
 ) -> str:
     """Raporun HTML gövdesini kurar."""
     from src.analysis.measurements import format_report_lines
+    from src.analysis.yapi_adlari import yapi_gorunen_ad
 
     case = os.path.basename(ct_path) if ct_path else "Bilinmiyor"
     stamp = datetime.now().strftime("%d.%m.%Y  %H:%M")
@@ -74,7 +75,7 @@ def build_report_html(
 
     if structures_cfg:
         rows = "".join(
-            f"<tr{' class=alt' if i % 2 else ''}><td width='190'>{name}</td>"
+            f"<tr{' class=alt' if i % 2 else ''}><td width='190'>{yapi_gorunen_ad(name)}</td>"
             f"<td>%{int(props.get('opacity', 1) * 100)}</td></tr>"
             for i, (name, props) in enumerate(structures_cfg.items())
         )
@@ -84,14 +85,30 @@ def build_report_html(
         )
 
     if lobe_qc and lobe_qc.get("loblar"):
-        rows = "".join(
-            f"<tr{' class=alt' if i % 2 else ''}><td width='150'>{l['etiket']}</td>"
-            f"<td width='90'>{l['hacim_cm3']:.0f} cm&sup3;</td>"
-            f"<td width='90'>%{l['oran'] * 100:.1f}</td>"
-            f"<td>{'%+.0f%%' % (l['sapma'] * 100)}"
-            f"{' &nbsp;<b>şüpheli</b>' if l['supheli'] else ''}</td></tr>"
-            for i, l in enumerate(lobe_qc["loblar"])
-        )
+        # Modelden cikarilan lob tabloda da oyle gorunmeli: aksi halde rapor
+        # kendi icinde celisiyordu -- ust satirda "saptanmadi, gosterilmiyor"
+        # derken tabloda o lob hacmiyle birlikte listeleniyordu.
+        devredilen = {d["lob"]: d for d in
+                      (lobe_qc.get("duzeltme") or {}).get("devredilen", [])}
+        satirlar = []
+        for i, l in enumerate(lobe_qc["loblar"]):
+            alt = " class=alt" if i % 2 else ""
+            d = devredilen.get(l["ad"])
+            if d:
+                satirlar.append(
+                    f"<tr{alt}><td width='150'>{l['etiket']}</td>"
+                    f"<td width='90'>&mdash;</td><td width='90'>&mdash;</td>"
+                    f"<td><b>saptanmadı</b> &nbsp;→&nbsp; ölçülen "
+                    f"{l['hacim_cm3']:.0f} cm&sup3; "
+                    f"{d['hedef_etiket']}'a dahil edildi</td></tr>")
+            else:
+                satirlar.append(
+                    f"<tr{alt}><td width='150'>{l['etiket']}</td>"
+                    f"<td width='90'>{l['hacim_cm3']:.0f} cm&sup3;</td>"
+                    f"<td width='90'>%{l['oran'] * 100:.1f}</td>"
+                    f"<td>{'%+.0f%%' % (l['sapma'] * 100)}"
+                    f"{' &nbsp;<b>şüpheli</b>' if l['supheli'] else ''}</td></tr>")
+        rows = "".join(satirlar)
         parts.append("<h2>Lob Hacim Denetimi</h2>")
         parts.append(
             "<table><tr><th width='150'>Lob</th><th width='90'>Hacim</th>"

@@ -85,6 +85,21 @@ def measure_tumor(mesh_dir: str, structures_cfg: dict | None = None) -> dict | N
     main_volume, main_part = real[0]
     centroid = np.asarray(main_part.centroid, dtype=float)
 
+    # HACİM MESH'TEN DEĞİL VOKSELDEN.
+    #
+    # trimesh.volume yalnızca KAPALI (watertight) yüzeyde doğrudur. Küçük
+    # lezyonlarda marching cubes kapalı yüzey üretemiyor ve hacim 0 dönüyor.
+    # Gerçek bir hastada görüldü: rapor "Hacim 0,00 cm³" yazarken aynı satırda
+    # "En büyük çap 7,3 mm" diyordu -- kendi içinde çelişkili bir çıktı.
+    #
+    # Çözüm: hacmi segmentasyonun kendisinden al. combine_full_scene, tümör
+    # maskesinin voksel sayısını ve voksel hacmini yazıyor; bu hem kesin hem
+    # her zaman mevcut. Dosya yoksa (eski çıktı) mesh hacmine düşülür.
+    voksel = _voksel_olcumu(mesh_dir)
+    if voksel is not None:
+        total_volume = voksel["hacim_mm3"]
+        main_volume = min(main_volume, total_volume) or total_volume
+
     return {
         # Hacim tüm gerçek odakların toplamı; çap ise EN BÜYÜK odata ait.
         # (Tüm mesh üzerinden çap ölçmek, iki ayrı odak arası mesafeyi
@@ -97,6 +112,26 @@ def measure_tumor(mesh_dir: str, structures_cfg: dict | None = None) -> dict | N
         "focus_count": len(real),
         "lobe": _locate_lobe(mesh_dir, centroid),
     }
+
+
+TUMOR_OLCUM_DOSYASI = "tumor_olcum.json"
+
+
+def _voksel_olcumu(mesh_dir: str):
+    """combine_full_scene'in yazdığı voksel tabanlı tümör ölçümünü okur."""
+    import json
+
+    yol = os.path.join(mesh_dir, TUMOR_OLCUM_DOSYASI)
+    if not os.path.isfile(yol):
+        return None
+    try:
+        with open(yol, encoding="utf8") as f:
+            veri = json.load(f)
+        if float(veri.get("hacim_mm3", 0)) > 0:
+            return veri
+    except Exception:
+        pass
+    return None
 
 
 def _segment_adaylari() -> dict:
