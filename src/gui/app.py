@@ -1672,9 +1672,16 @@ class LungViewerApp(QMainWindow):
             lob_denetimi["duzeltme"] = duzeltme
             if duzeltme["notlar"]:
                 lob_denetimi.setdefault("uyarilar", [])
+                # Devredilen lobun kendi "beklenenden küçük" uyarısı artık
+                # GEREKSİZ: düzeltme notu zaten sapmayı söylüyor ve eski metin
+                # lob hâlâ varmış gibi okunuyordu ("Sol üst lob: ... 377 cm³").
+                devredilen_etiketler = {d["etiket"] + ":"
+                                        for d in duzeltme["devredilen"]}
+                kalan = [u for u in lob_denetimi["uyarilar"]
+                         if not any(u.startswith(e) for e in devredilen_etiketler)]
                 # Düzeltme notları uyarıların BAŞINA eklenir: kullanıcının ilk
                 # görmesi gereken şey modelde neyin değiştiği.
-                lob_denetimi["uyarilar"] = duzeltme["notlar"] + lob_denetimi["uyarilar"]
+                lob_denetimi["uyarilar"] = duzeltme["notlar"] + kalan
                 for not_ in duzeltme["notlar"]:
                     print(f"[LOB DÜZELTME] {not_}")
         except Exception as error:      # denetim asla sahne üretimini engellememeli
