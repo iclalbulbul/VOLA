@@ -83,6 +83,37 @@ controls.mouseButtons = {
 // Sağ tıkta tarayıcı bağlam menüsü açılmasın, pan kesilmesin.
 renderer.domElement.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
+/* SERBEST DÖNDÜRME
+ *
+ * OrbitControls kamerayı sabit bir "yukarı" ekseni (camera.up) etrafında
+ * döndürür ve kutuplarda kilitlenir: kullanıcı yukarı sürüklemeye devam
+ * etse de model tepe noktasında durur, akciğerin altına veya üstüne
+ * geçilemez. Kullanıcı bunu "bir yerde kısıtlanıyor" diye bildirdi.
+ *
+ * Çözüm: döndürme sürerken camera.up'ı her karede kameranın KENDİ yukarı
+ * eksenine yeniden oturtuyoruz. Böylece küresel koordinatların kutbu
+ * kamerayla birlikte taşınıyor ve kilitlenecek bir kutup kalmıyor --
+ * trackball davranışı. Yalnızca döndürme sırasında uygulanır; yakınlaştırma
+ * ve kaydırmada uygulansaydı model yavaşça yana yatardı.
+ */
+// Yalnızca SOL tuş döndürür (mouseButtons eşlemesi böyle). Sağ tuş kaydırır,
+// tekerlek yakınlaştırır -- onlarda up ekseni yeniden oturtulmamalı.
+let dondurmeSuruyor = false;
+renderer.domElement.addEventListener('pointerdown', function (e) {
+  dondurmeSuruyor = (e.button === 0);
+});
+window.addEventListener('pointerup', function () {
+  dondurmeSuruyor = false;
+});
+controls.addEventListener('end', function () {
+  dondurmeSuruyor = false;
+});
+controls.addEventListener('change', function () {
+  if (dondurmeSuruyor) {
+    camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  }
+});
+
 /* -------------------------------------------------------------- aydınlatma */
 // PBR materyallerin "parlak/gerçekçi" görünmesi environment map'e bağlı.
 // Harici .hdr dosyası indirmek yerine three.js'in RoomEnvironment'ını
@@ -105,19 +136,24 @@ scene.add(hemi);
 // ışığıyla aydınlanıyor, akciğer koyu ve okunmaz hale geliyordu. Işığı
 // kameranın çocuğu yapmak, hangi açıdan bakılırsa bakılsın bakılan yüzün
 // aydınlık olmasını garantiler -- tıbbi görüntüleyicilerde standart çözüm.
-// Anahtar ışık kameranın SAĞ ÜSTÜNDEN gelir, tam önünden değil. Tam
-// önden (saf kafa lambası) gelen ışık her yüzeyi eşit aydınlatıp modeli
-// düz bir leke gibi gösteriyor; açılı gelince yüzeyde gradyan oluşuyor ve
-// hacim okunuyor.
-const keyLight = new THREE.DirectionalLight(0xffffff, 2.3);
-keyLight.position.set(0.85, 0.9, 0.6);
+// IŞIK TAM OLARAK KAMERAYLA AYNI YÖNDE (saf kafa lambası).
+//
+// Önce ışığı kameranın sağ üstüne kaydırmıştık ki yüzeyde gradyan oluşsun.
+// Ama bu, bakış açısına göre DEĞİŞEN bir aydınlatma demek: modeli çevirince
+// aynı yüzey farklı açıdan ışık alıyor ve ön/arka görünümler birbirini
+// tutmuyordu. Aydınlatmanın bakış açısından bağımsız olması için ışığın
+// kamera eksenine OTURMASI gerekir.
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+keyLight.position.set(0, 0, 1);          // kameraya göre tam önden
 camera.add(keyLight);
 camera.add(keyLight.target);
 keyLight.target.position.set(0, 0, -1);
 
-// Karşı alt taraftan zayıf dolgu: gölgede kalan yüzler tamamen kararmasın.
-const fillLight = new THREE.DirectionalLight(0xbcd4ff, 0.55);
-fillLight.position.set(-0.9, -0.5, 0.35);
+// Dolgu da kamera eksenindedir; yalnızca hafif yukarıdan gelir ki yüzey
+// tamamen düz görünmesin. Kameranın çocuğu olduğu için döndürmede
+// aydınlatma dengesi bozulmaz.
+const fillLight = new THREE.DirectionalLight(0xdfeaff, 0.5);
+fillLight.position.set(0, 0.45, 1);
 camera.add(fillLight);
 camera.add(fillLight.target);
 fillLight.target.position.set(0, 0, -1);
@@ -160,6 +196,17 @@ function prepareMaterials(root) {
     for (let i = 0; i < mats.length; i++) {
       const m = mats[i];
       if (!m) { continue; }
+      // ORTAM HARİTASI ÖN/ARKA FARKININ ASIL SEBEBİYDİ.
+      //
+      // scene.environment (RoomEnvironment) DÜNYA uzayında sabit bir
+      // yansıma ortamıdır: yüzeyin normaline göre ortamın farklı yerinden
+      // ışık yansıtır. Odanın önü ve arkası aynı parlaklıkta olmadığı için
+      // model çevrildiğinde yüzeyler farklı parlıyordu -- ışıkları kameraya
+      // bağlamak bu farkı gidermedi, çünkü fark ışıktan değil YANSIMADAN
+      // geliyordu. Katkısı kısılıyor: malzemeler hâlâ cansız görünmüyor ama
+      // aydınlatmayı kamera ışıkları belirliyor, dolayısıyla her açıdan aynı.
+      m.envMapIntensity = 0.18;
+
       if (m.transparent) {
         // Yarı saydam loblar derinlik tamponuna yazarsa içlerindeki damar ve
         // tümör gizlenir. depthWrite=false, iç yapıların görünmesini sağlar.
