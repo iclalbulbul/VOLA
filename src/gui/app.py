@@ -819,7 +819,7 @@ class LungViewerApp(QMainWindow):
             panel.setMinimumWidth(200)
 
         self.resizeDocks(
-            [self.docks["slices2d"], self.docks["structures"]], [400, 360], Qt.Horizontal
+            [self.docks["slices2d"], self.docks["structures"]], [400, 430], Qt.Horizontal
         )
         self.resizeDocks(
             [self.docks["slices2d"], self.docks["file"]], [700, 260], Qt.Vertical
@@ -1037,17 +1037,24 @@ class LungViewerApp(QMainWindow):
         # satırındaki tek onay kutusu ve tek sürgü altındaki her şeye uygulanır.
         self.structure_tree = QTreeWidget()
         self.structure_tree.setColumnCount(4)
-        self.structure_tree.setHeaderLabels(["Yapı", "Görünür", "Saydamlık", "Renk"])
-        self.structure_tree.setAlternatingRowColors(True)
+        self.structure_tree.setHeaderLabels(["Yapı", "Göz", "Saydamlık", ""])
+        # Alternatif satir renklendirmesi KAPALI: koyu temada beyaz seritler
+        # olusturup yazilari okunmaz hale getiriyordu.
+        self.structure_tree.setAlternatingRowColors(False)
         self.structure_tree.setSelectionMode(QTreeWidget.NoSelection)
         self.structure_tree.setFocusPolicy(Qt.NoFocus)
         self.structure_tree.setRootIsDecorated(True)
         self.structure_tree.setUniformRowHeights(False)
+        self.structure_tree.setIndentation(14)
+        # Ad sutunu esner; digerleri dar ve sabit kalir ki panel genisletilmeden
+        # de yapi adlari okunabilsin.
         self.structure_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.structure_tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.structure_tree.header().setSectionResizeMode(1, QHeaderView.Fixed)
         self.structure_tree.header().setSectionResizeMode(2, QHeaderView.Fixed)
-        self.structure_tree.header().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.structure_tree.header().resizeSection(2, 190)
+        self.structure_tree.header().setSectionResizeMode(3, QHeaderView.Fixed)
+        self.structure_tree.header().resizeSection(1, 38)
+        self.structure_tree.header().resizeSection(2, 132)
+        self.structure_tree.header().resizeSection(3, 34)
         layout.addWidget(self.structure_tree, stretch=1)
 
         self.structure_opacity_labels = {}
@@ -1802,13 +1809,13 @@ class LungViewerApp(QMainWindow):
 
                 sarmal = QWidget()
                 yerlesim = QHBoxLayout(sarmal)
-                yerlesim.setContentsMargins(4, 0, 4, 0)
-                yerlesim.setSpacing(6)
+                yerlesim.setContentsMargins(2, 0, 2, 0)
+                yerlesim.setSpacing(4)
                 surgu = QSlider(Qt.Horizontal)
                 surgu.setRange(0, 100)
                 surgu.setValue(int(props["opacity"] * 100))
                 etiket = QLabel(f"%{surgu.value()}")
-                etiket.setMinimumWidth(40)
+                etiket.setMinimumWidth(30)
                 surgu.valueChanged.connect(lambda v, n=name: self._set_structure_opacity(n, v))
                 surgu.valueChanged.connect(lambda v, l=etiket: l.setText(f"%{v}"))
                 yerlesim.addWidget(surgu, stretch=1)
@@ -1817,8 +1824,10 @@ class LungViewerApp(QMainWindow):
                 self.structure_opacity_sliders[name] = surgu
                 self.structure_tree.setItemWidget(alt, 2, sarmal)
 
-                renk_btn = QPushButton("🎨")
-                renk_btn.setFixedWidth(42)
+                # Renk kutucugu: emoji yok, dugmenin KENDI arka plani renk
+                # ornegi. Dar sutunda emoji + renk birlikte sikisiyordu.
+                renk_btn = QPushButton("")
+                renk_btn.setFixedSize(26, 20)
                 renk_btn.setToolTip(f"{yapi_gorunen_ad(name)} rengini seç")
                 renk_btn.clicked.connect(lambda _, n=name: self._pick_structure_color(n))
                 self._set_structure_button_color(renk_btn, props["color"])
@@ -2470,6 +2479,31 @@ QHeaderView::section {
     border-right: 1px solid #273346;
     padding: 8px;
     font-weight: 600;
+}
+
+/* Yapilar agaci. Stil sayfasinda YALNIZCA QTableWidget tanimliydi; agaca
+   gecince QTreeWidget Qt'nin varsayilan ACIK paletini kullandi ve alternatif
+   satirlar beyaz seritler halinde goruntulendi -- koyu temada yazilar
+   okunmuyordu. */
+QTreeWidget {
+    background-color: #141a24;
+    border: 1px solid #2a3140;
+    border-radius: 10px;
+    color: #dbe5f2;
+    outline: none;
+}
+QTreeWidget::item {
+    padding: 3px 2px;
+    border: none;
+    color: #dbe5f2;
+}
+QTreeWidget::item:hover,
+QTreeWidget::item:selected {
+    background: transparent;
+    color: #ffffff;
+}
+QTreeView::branch {
+    background: transparent;
 }
 QScrollBar:vertical {
     background: #1a1f28;

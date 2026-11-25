@@ -92,19 +92,31 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-const hemi = new THREE.HemisphereLight(0xdff0ff, 0x2b2f36, 1.1);
+const hemi = new THREE.HemisphereLight(0xdff0ff, 0x3a4049, 1.5);
 scene.add(hemi);
 
-const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-keyLight.position.set(1, 1.6, 1.2);
-keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(1024, 1024);
-keyLight.shadow.bias = -0.0005;
-scene.add(keyLight);
+// KAFA LAMBASI: ana ışık KAMERAYA bağlıdır, dünyaya değil.
+//
+// Önceden keyLight dünya uzayında sabit duruyordu (modelin ön-üst sağında).
+// Kullanıcı modeli çevirip arkasına geçtiğinde o yüz yalnızca zayıf dolgu
+// ışığıyla aydınlanıyor, akciğer koyu ve okunmaz hale geliyordu. Işığı
+// kameranın çocuğu yapmak, hangi açıdan bakılırsa bakılsın bakılan yüzün
+// aydınlık olmasını garantiler -- tıbbi görüntüleyicilerde standart çözüm.
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+keyLight.position.set(0.35, 0.6, 1);      // kameraya GÖRE: hafif sağ üstten
+camera.add(keyLight);
+camera.add(keyLight.target);               // hedef de kamerayla taşınır
+keyLight.target.position.set(0, 0, -1);
 
-const fillLight = new THREE.DirectionalLight(0xbcd4ff, 0.7);
-fillLight.position.set(-1.4, -0.4, -1);
-scene.add(fillLight);
+// Karşı taraftan zayıf dolgu: tamamen düz görünmesin, hacim hissi kalsın.
+const fillLight = new THREE.DirectionalLight(0xbcd4ff, 0.75);
+fillLight.position.set(-0.8, -0.3, 0.4);
+camera.add(fillLight);
+camera.add(fillLight.target);
+fillLight.target.position.set(0, 0, -1);
+
+// Kamera sahnede olmazsa çocukları (ışıklar) güncellenmez.
+scene.add(camera);
 
 /* ------------------------------------------------------------------- model */
 
@@ -181,15 +193,10 @@ function frameCameraOn(root) {
   controls.maxDistance = distance * 8;
   controls.update();
 
-  // Gölge kamerası modeli kapsasın, yoksa gölgeler kırpılır.
-  keyLight.position.copy(center).add(new THREE.Vector3(1, 1.6, 1.2).multiplyScalar(radius * 2));
-  keyLight.target.position.copy(center);
-  scene.add(keyLight.target);
-  const cam = keyLight.shadow.camera;
-  cam.left = -radius * 1.5; cam.right = radius * 1.5;
-  cam.top = radius * 1.5; cam.bottom = -radius * 1.5;
-  cam.near = radius * 0.1; cam.far = radius * 10;
-  cam.updateProjectionMatrix();
+  // Işıkların konumu burada AYARLANMAZ: artık kameraya bağlılar ve onunla
+  // birlikte taşınıyorlar (bkz. aydınlatma bölümü). Daha önce burada
+  // keyLight modelin önüne sabitleniyordu ve arkaya dönüldüğünde o yüz
+  // karanlık kalıyordu.
 }
 
 function loadScene(url) {

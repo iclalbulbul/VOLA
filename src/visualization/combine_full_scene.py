@@ -177,11 +177,24 @@ SEGMENT_TON = {
 
 
 def _segment_rengi(lob: str, sira: int, toplam: int):
-    """Lobun ana tonunu, segment sırasına göre açıp koyultur."""
+    """Lobun ana tonundan, segment sırasına göre AÇILAN bir renk üretir.
+
+    Eskiden kaydırma -0,25 ile +0,25 arasındaydı, yani her lobun ilk
+    segmentleri ana tondan KOYU çıkıyordu. Siyah zeminde %28 saydamlıkla
+    çizilince bu koyu yüzeyler neredeyse görünmüyor ve akciğer "ışık almamış"
+    gibi duruyordu. Segmentler artık akciğerin kendisini temsil ettiği için
+    (loblar sahneden çıkarıldı) hepsinin okunur parlaklıkta olması gerekiyor.
+
+    Yeni davranış: taban renk bir alt sınıra yükseltilir ve kaydırma yalnızca
+    AYDINLATIR (0 ... +0,38). Lob kimliği korunur çünkü ton ailesi aynı kalır.
+    """
     taban = SEGMENT_TON.get(lob, [0.6, 0.6, 0.6])
-    # -0.25 ile +0.25 arasında parlaklık kaydırması
-    kaydir = (sira / max(1, toplam - 1) - 0.5) * 0.5 if toplam > 1 else 0.0
-    return [float(min(1.0, max(0.05, k + kaydir))) for k in taban]
+    # Koyu kanalları yukarı çek: en karanlık kanal bile 0,30'un altında kalmasın.
+    en_kucuk = min(taban)
+    if en_kucuk < 0.30:
+        taban = [k + (0.30 - en_kucuk) * 0.7 for k in taban]
+    kaydir = (sira / max(1, toplam - 1)) * 0.38 if toplam > 1 else 0.0
+    return [float(min(1.0, max(0.12, k + kaydir))) for k in taban]
 
 
 def _segmentleri_ekle(totalseg_output_dir: str, mesh_output_dir: str,
