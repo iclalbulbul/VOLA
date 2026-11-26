@@ -32,6 +32,11 @@
 18. [Lob segmentasyonu makullük denetimi](#18-lob-segmentasyonu-makullük-denetimi)
 19. [Bronkopulmoner segmentler](#19-bronkopulmoner-segmentler)
 20. [Tümör karar eşiği](#20-tümör-karar-eşiği)
+21. [Histerezis eşikleme](#21-histerezis-eşikleme)
+22. [Eksik lobun modellenmesi](#22-eksik-lobun-modellenmesi)
+23. [Damar maskelerinin görüntüye oturtulması](#23-damar-maskelerinin-görüntüye-oturtulması)
+24. [Arayüz yeniden düzenlemesi](#24-arayüz-yeniden-düzenlemesi)
+25. [Başarım ölçümü](#25-başarım-ölçümü)
 
 ---
 
@@ -132,7 +137,9 @@ HTTP :8766/model/lung_scene.glb
 **Medical Segmentation Decathlon — Task06_Lung**
 (`http://medicaldecathlon.com`)
 
-- 64 etiketli BT hacmi (`imagesTr` + `labelsTr`)
+- **63** etiketli BT hacmi (`imagesTr` + `labelsTr`)
+- Ayrıca 32 **etiketsiz** hacim (`imagesTs`) — yarışmanın test bölümü,
+  maskeleri yayınlanmıyor, bu yüzden eğitimde kullanılamaz
 - Etiket şeması: `0` = arka plan, `1` = tümör
 - Format: NIfTI (`.nii.gz`), sıkıştırılmış
 - Tipik boyut: 512 × 512 × 250–300 voxel, ~90 MB/hasta
@@ -160,7 +167,7 @@ yoğunluk ölçekleme) **bir kez** hesaplayıp bellekte tutar. Rastgele
 dönüşümler (crop, flip, rotate) her epoch'ta yeniden uygulanır.
 
 `cache_rate=0.25` seçimi bilinçli: tüm veri seti önbelleğe alınsa RAM yetmez
-(64 hasta × ~300 MB işlenmiş hacim). Dörtte biri önbellekte, gerisi diskten.
+(63 hasta × ~300 MB işlenmiş hacim). Dörtte biri önbellekte, gerisi diskten.
 
 ### `src/utils/dicom_io.py` — mahremiyet kontrolü
 
@@ -224,7 +231,7 @@ Her adımın gerekçesi:
 | `ScaleIntensityRanged` | Hounsfield Unit değerleri −1000 (hava) ile +3000 (kemik) arasında. Akciğer penceresi **[−1000, 400]** seçildi: hava, parankim, damar ve tümör bu aralıkta; kemik kırpılıyor. Sinir ağları [0,1] aralığında daha kararlı öğrenir |
 | `CropForegroundd` | BT hacminin kenarları genelde boş hava. Kırpmak hem belleği hem hesabı azaltır |
 | `RandCropByPosNegLabeld` | **Sınıf dengesizliği çözümü.** Tümör, hacmin binde birinden küçük olabilir. Rastgele kırpılsa örneklerin neredeyse tamamı tümörsüz çıkardı. `pos=2, neg=1` → tümör içeren bölgelerden **2 kat** daha sık örnekleme |
-| `RandFlipd` / `RandRotate90d` | Veri artırma. 64 hasta az; model ezberlemesin |
+| `RandFlipd` / `RandRotate90d` | Veri artırma. 63 hasta az; model ezberlemesin |
 
 **`patch_size = [96, 96, 96]` seçimi:** Tam hacim (512×512×300) GPU belleğine
 sığmaz. 96³ patch, 8 GB VRAM'e `batch_size=2` ile sığan ve bağlamı koruyan
@@ -1519,6 +1526,365 @@ segmentasyon tamamen çözülmedi ama büyüklük mertebesi değişti.
 
 Kod: `src/inference/predict_and_visualize.py` · tarama:
 `scripts/esik_taramasi.py`
+
+---
+
+## 21. Histerezis eşikleme
+
+### 21.1 Karar eşiğinin bedeli
+
+Karar eşiğini 0,50'den 0,05'e indirmek (§20) eksik segmentasyonu belirgin
+biçimde düzeltti ama bir bedeli vardı: yanlış pozitif odaklar. Lob filtresi
+uygulandıktan sonra bile hasta başına **5,0 yanlış odak** kalıyordu.
+
+### 21.2 Ayırt edici özelliğin ölçülmesi
+
+Filtre uydurmadan önce, her tahmin bileşeni tek tek ölçülüp gerçek mi sahte mi
+olduğu etiketlendi (`scripts/yanlis_pozitif_analizi.py`). Beş özellik
+karşılaştırıldı:
+
+| Özellik | Gerçek tümör (medyan) | Sahte leke (medyan) | Ayrım |
+|---|---|---|---|
+| **Maksimum olasılık** | **0,970** | **0,214** | çok güçlü |
+| 90. yüzdelik olasılık | 0,905 | 0,136 | çok güçlü |
+| Boyut (voksel) | 1990 | 161 | güçlü |
+| Ortalama olasılık | 0,399 | 0,087 | güçlü |
+| Merkezilik | 0,538 | 0,475 | **yok** |
+
+**Merkezilik sonucu önemlidir:** yanlış pozitiflerin hiler bölgede toplandığı
+hipotezi ölçümle **elendi**. Anatomik bir dışlama kuralı yazılsaydı boşa
+çalışılmış olurdu.
+
+Asıl ayırt edici, lekenin **en emin noktası**. Gerçek tümörlerin içinde modelin
+%97 emin olduğu bir çekirdek var; sahte lekelerde en emin nokta bile %21'de
+kalıyor — düşük güvenli yayvan bulaşmalar.
+
+### 21.3 Yöntem
+
+Görüntü işlemede kenar bulmanın klasik yöntemi olan **histerezis eşikleme**
+uygulandı: iki eşik kullanılır.
+
+- **Düşük eşik (0,05)** lekenin *sınırını* belirler, böylece hacim doğru kalır
+- **Çekirdek eşiği (0,20)** lekenin *kabulünü* belirler, çekirdeksiz leke atılır
+
+```python
+maske = (olasilik > esik)
+etiket, n = ndimage.label(maske)
+en_yuksek = ndimage.maximum(olasilik, etiket, index=range(1, n + 1))
+# Cekirdegi olmayan bilesen atilir
+maske = np.isin(etiket, [i + 1 for i, v in enumerate(en_yuksek) if v >= cekirdek])
+```
+
+### 21.4 Çekirdek eşiğinin seçimi
+
+13 hastalık doğrulama setinde tarandı:
+
+| Ayar | Tespit (>=1 vok) | Tespit (>=%10) | YP/hasta | Hacim medyanı |
+|---|---|---|---|---|
+| 0,05 çekirdeksiz | %81,2 | %75,0 | 5,0 | 0,691 |
+| 0,05 + çekirdek 0,15 | %81,2 | %75,0 | 2,9 | 0,689 |
+| **0,05 + çekirdek 0,20** | **%81,2** | **%75,0** | **2,5** | **0,689** |
+| 0,05 + çekirdek 0,25 | %75,0 | %68,8 | 2,4 | 0,688 |
+| 0,05 + çekirdek 0,80 | %68,8 | %68,8 | 0,8 | 0,675 |
+| 0,10 düz | %81,2 | %68,8 | 2,9 | 0,604 |
+
+**0,20 takas gerektirmiyor:** tespit oranı ve hacim aynı kalırken yanlış
+pozitifler yarıya iniyor. 0,25'te bir lezyon kayboluyor, sınır tam orada.
+
+Histerezis, düz eşik yükseltmeye de üstün: `0,05 + çekirdek 0,50` ile
+`0,10 düz` aynı tespit oranını verir (%68,8) ama histerezis daha az yanlış
+pozitif (1,9 / 2,9) **ve** daha iyi hacim (0,688 / 0,604) üretir. Düz eşik
+yükseltmek sınır ile kabulü birlikte kısıtladığı için hacmi de kurban eder.
+
+Değer `configs/config.yaml` içindeki `inference.tumor_core_threshold` ile
+değiştirilebilir; 0 yazmak histerezisi kapatır.
+
+Kod: `src/inference/predict_and_visualize.py`, `_maskeye_cevir`
+
+---
+
+## 22. Eksik lobun modellenmesi
+
+### 22.1 Uyarmak yetmiyordu
+
+§18'deki lob hacim denetimi rezeksiyonlu hastayı yakalıyordu ama yalnızca
+**uyarı** veriyordu; model olmayan lobu çizmeye devam ediyordu. Kullanıcı
+talebi açıktı: hatayı söylemek değil, eksik olan parçayı eksik göstermek
+gerekiyordu.
+
+### 22.2 Önce şu soru yanıtlandı: ağ görüntüyü mü takip ediyor?
+
+Modeli düzeltmeden önce, modelin neden yanıldığını kesin bilmek gerekiyordu.
+Sağlam bir hastanın BT'sinde sağ orta lobun bölgesi yumuşak doku değerine
+(+40 HU) boyandı ve TotalSegmentator yeniden çalıştırıldı
+(`scripts/goruntuye_uyuyor_mu.py`):
+
+| Lob | Önce | Sonra | Değişim |
+|---|---|---|---|
+| Sol üst | 1414 cm³ | 1414 cm³ | +0% |
+| Sol alt | 1223 cm³ | 1223 cm³ | +0% |
+| Sağ üst | 1188 cm³ | 1162 cm³ | -2% |
+| **Sağ orta (silinen)** | **660 cm³** | **22 cm³** | **-%97** |
+| Sağ alt | 1190 cm³ | 1171 cm³ | -2% |
+
+**Sonuç: ağ görüntüyü takip ediyor.** Şablon veya ortalama anatomi çizmiyor;
+kanıt silindiğinde üretim %97 düşüyor.
+
+O hâlde rezeksiyonlu hastadaki başarısızlık nedir? Gerçek lobektomide boşluk
+**boş kalmaz** -- komşu akciğer genişleyip orayı doldurur. Ağ oraya bakar,
+gerçekten akciğer görür (doğru), ama beş lob sınıfından birine atamak zorunda
+olduğu için konum önyargısıyla yanlış lobu seçer. Yani **uydurulmuş doku
+değil, yanlış etiketlenmiş gerçek doku**.
+
+### 22.3 Çözüm: silmek değil, devretmek
+
+Bu ayrım çözümü belirler. Vokseller **silinmez**, komşu loba **devredilir**:
+
+```
+Sol üst lob  z = -3,1  ->  saptanmadı
+   maskesi boşaltılır, vokselleri sol alt loba eklenir
+   3B sahnede sol üst lob YOK
+   o lobun segmentleri (S1+2, S3, S4, S5) üretilmez
+```
+
+Silmek, var olan gerçek dokuyu ekrandan kaldırmak olurdu -- olmayan lobu
+çizmek kadar yanıltıcı. Ölçüm o dokunun gerçek olduğunu söylüyor: rezeksiyonlu
+hastada beş lobun da ortalama yoğunluğu normal parankim değerinde
+(-685...-774 HU).
+
+Düzeltme mesh ve segment üretiminden **önce** yapılır; ikisi de aynı `.nii.gz`
+dosyalarını okuduğu için düzeltme hem 3B sahneye hem segmentlere taşınır.
+
+### 22.4 Gerçek hastada doğrulama
+
+Lobektomi geçirmiş hastada ölçüldü:
+
+| Lob | Önce | Sonra |
+|---|---|---|
+| Sol üst lob | 392 cm³ | **0** |
+| Sol alt lob | 716 cm³ | **1108** (716 + 392) |
+| Sağ üst / orta / alt | 860 / 321 / 786 | değişmedi |
+| **TOPLAM** | **3075 cm³** | **3075 cm³** |
+
+Toplam hacim birebir aynı: hiçbir doku yaratılmadı veya yok edilmedi, yalnızca
+yanlış etiket düzeltildi.
+
+Yalnızca **beklenenden küçük** (z < -3) loblar işlenir; büyük çıkan bir lob
+rezeksiyon değil telafi edici genişlemedir ve silinmesi yanlış olur.
+
+`configs/config.yaml` içindeki `visualization.eksik_lob_duzelt` ile
+kapatılabilir.
+
+Kod: `src/analysis/lobe_qc.py`, `eksik_loblari_devret`
+
+---
+
+## 23. Damar maskelerinin görüntüye oturtulması
+
+### 23.1 İki ölçüm yanlış soruyu sordu
+
+Göğüs cerrahisi danışmanımız damarların anatomik olarak bu kadar kalın
+olmadığını söyledi. İlk iki ölçüm onu doğrulamadı, çünkü ikisi de yanlış
+soruyu soruyordu:
+
+1. *Maske içindeki mesafe dönüşümünün medyanı 1,46 mm, makul.* Mesafe
+   dönüşümü maskenin içindeki **her** voksel için hesaplanır; kalın damarlar
+   çok daha fazla voksel içerdiği için dağılımı kendilerine çeker.
+2. *Merkez hattı çapı 3,0 mm, subsegmental aralıkta, makul.* Bu ölçüm
+   maskenin **kendisini doğru varsayıyor**; görüntüyle uyuşup uyuşmadığını
+   sormuyor.
+
+### 23.2 Doğru soru: sınır görüntüde nereye oturuyor?
+
+Kontrastlı BT'de damar lümeni parlak (HU yaklaşık +100), parankim koyu
+(yaklaşık -780). Maske sınırından içeri doğru HU profili çıkarıldı
+(`scripts/damar_siniri_dogru_mu.py`, gerçek hasta):
+
+| Sınıra göre | Medyan HU | Damar yoğunluğunda |
+|---|---|---|
+| +3 mm ve içi | 91 | %99,8 |
+| +2...3 mm | 72 | %95,9 |
+| +1...2 mm | -148 | %42,9 |
+| **0...+1 mm (sınır içi)** | **-526** | **%6,8** |
+| -1...0 mm (dışı) | -730 | %0,9 |
+
+Maskenin en dıştaki 1-2 mm'lik kabuğu damar değil, parankim. Akciğer içinde
+maske hacminin yalnızca **%26'sı** damar yoğunluğunda. Cerrahın gözlemi doğru.
+
+### 23.3 Yöntem: ölçülen eşikle daraltma
+
+Maske içinde kalıp HU eşiğinin altında olan vokseller atılır. Bu veriyi bozmak
+değil -- segmentasyonun **kullanmadığı** görüntü kanıtını uygulamak.
+
+Eşik sabit yazılmaz, **her hastada ölçülür**: kısmi hacim etkisinde bir voksel,
+değeri lümen ile parankimin tam ortasındaysa yarı yarıya damardır; gerçek
+yüzey oradadır.
+
+```
+esik = (lumen_hu + parankim_hu) / 2
+lumen_hu    = maskenin 2 mm ve derinindeki medyan HU
+parankim_hu = damar disi akcigerin medyan HU degeri
+```
+
+Kontrastsız çekimde lümen yaklaşık +40 HU olur ve eşik kendiliğinden kayar.
+
+Ölçülen sonuç (gerçek hasta):
+
+| Yapı | Önce | Sonra | Eşik | Lümen / parankim |
+|---|---|---|---|---|
+| Arter | 195 cm³ | 138 cm³ (-%29) | -336 HU | +105 / -776 |
+| Ven | 214 cm³ | 156 cm³ (-%27) | -315 HU | +145 / -775 |
+
+Akciğer içine sınırlandığında kazanç daha büyük (103 -> 43 cm³, -%58): en çok
+kırpılan yer tam da sorunlu yer, çeperdeki sahte ince dallar. Hiler ana
+damarlar neredeyse dokunulmadan kalır.
+
+**Hava yoluna uygulanmaz:** orada lümen havadır, mantık ters çalışır.
+
+### 23.4 Damar segmentasyonunun anatomik tutarlılığı
+
+Doğruluk ölçülemiyor (damar etiketli referans veri yok), ama anatominin
+kendisinden gelen tutarlılık koşulları ölçülebilir
+(`scripts/damar_tutarlilik.py`):
+
+| Test | Sonuç |
+|---|---|
+| Bağlantılılık, arter | 68 parça, hacmin **%97,6'sı** tek bağlı ağaçta |
+| Bağlantılılık, ven | 55 parça, **%98,7** |
+| Arter-ven doğrudan örtüşme | **0 voksel** |
+| Arter-ven teması | ven hacminin %1,1'i |
+| Periferik erişim | akciğer vokselinin damara medyan mesafesi **4,0 mm** |
+| Kontrast | aorta medyan **174 HU**, kontrastlı çalışma |
+
+### 23.5 Arter/ven ayrımının bağımsız doğrulanması
+
+Anatomide sert bir kural var: pulmoner **arterler bronşa eşlik eder**
+(bronkoarteriyel çift), **venler intersegmentaldir**. TotalSegmentator'ın damar
+görevi bizim hava yolu maskemizi girdi olarak kullanmadığı için bu, bağımsız
+bir doğrulama sağlar (`scripts/arter_ven_dogrula.py`):
+
+| Kalibre | Arter, hava yoluna | Ven, hava yoluna | Fark |
+|---|---|---|---|
+| Tümü | 6,1 mm | 10,9 mm | **+4,8 mm** |
+| İnce (< 2 mm) | 6,5 mm | 11,4 mm | +4,9 mm |
+| Orta (2-4 mm) | 4,0 mm | 6,5 mm | +2,5 mm |
+
+Mann-Whitney U: **p < 0,001**, etki büyüklüğü +0,308. Ağın arter dediği yapı
+hava yoluna sistematik olarak daha yakın; bronkoarteriyel eşleşme kuralı
+sağlanıyor.
+
+**Sınır:** etki büyüklüğü orta düzeyde, yani ayrım *ortalamada* doğru;
+tek tek damar düzeyinde yanlış etiketler olabilir. Bu yüzden ölçüm
+raporlanır, düzeltme amacıyla **kullanılmaz** -- doğru etiketleri de bozardı.
+
+Kod: `src/analysis/damar_rafine.py`
+
+---
+
+## 24. Arayüz yeniden düzenlemesi
+
+### 24.1 Sahnede lob yok, segment var
+
+Bronkopulmoner segmentler lobları **tam olarak** böldüğü için ikisi birlikte
+gösterildiğinde akciğerin hacmi iki kez kaplanıyordu: ışık fazladan 18 yarı
+saydam kabuktan geçiyor, sahne sütlü bir pusa dönüşüyor ve damar ağaçları
+kayboluyordu. Aynı GLB segmentler hariç tutularak renderlendiğinde sahne
+tertemiz çıkıyor; fark tamamen bu katmandan geliyordu.
+
+Loblar sahneden çıkarıldı. Lob bilgisi kaybolmuyor: her segment kendi lobunun
+renk ailesinden boyanıyor ve panelde lobuna göre gruplanıyor. Lob maskeleri
+lob hacim denetiminde ve tümör konum ölçümünde kullanılmaya devam ediyor.
+Segment üretimi başarısız olursa sahne loblara geri düşer.
+
+### 24.2 Yapılar paneli: tablo yerine kategorik ağaç
+
+Yapı sayısı 9'dan 27'ye çıkınca (5 lob + 3 yol + tümör + 18 segment) düz tablo
+kullanılamaz hâle gelmişti. `QTableWidget` yerine `QTreeWidget`:
+
+```
+> Sağ akciğer - segmentler (10)   [göz] [---saydamlık---]
+> Sol akciğer - segmentler (8)    [göz] [---saydamlık---]
+v Hava yolu (1)                   %95
+v Damarlar (2)                    %35   (ven kapalı)
+v Tümör (1)                       %100
+```
+
+Grup satırındaki tek onay kutusu ve tek sürgü altındaki her şeye uygular.
+Hava yolu damarlardan **ayrı** gruptadır: varsayılan saydamlıkları çok farklı
+(%95 / %35) ve tek grup sürgüsü üçünü birden aynı değere çekiyordu.
+
+Dört görünüm önayarı: **Genel bakış / Sadece segmentler / Damarsız /
+Tümör odaklı**.
+
+### 24.3 Dört tuş bire indi
+
+| Kaldırılan | Sebep |
+|---|---|
+| DICOM-NIfTI Dönüştür | Dönüşüm artık Detaylı Sahne Oluştur içinde sessizce yapılıyor; DICOM serisi için klasördeki herhangi bir `.dcm` seçmek yeterli |
+| 2B Kesit Analizi | Kesitler sahne bitince kendiliğinden yükleniyor |
+| GLB Oluştur ve Görüntüle | Sahne oluşunca zaten otomatik export edilip görüntüleyiciye gönderiliyordu |
+
+### 24.4 Aydınlatma
+
+Ana ışık dünya uzayında **sabitti** (`keyLight.position.set(1, 1.6, 1.2)`);
+kamera arkaya döndüğünde o yüz yalnızca %0,7 şiddetindeki dolgu ışığıyla
+kalıyordu. Işıklar kameranın çocuğu yapıldı; hangi açıdan bakılırsa bakılsın
+bakılan yüz aydınlık.
+
+Ama ön/arka farkı tamamen kapanmadı. Asıl sebep **ortam haritasıydı**:
+`scene.environment` (RoomEnvironment) dünya uzayında sabit bir yansıma
+ortamıdır ve yüzeyin normaline göre ortamın farklı yerinden ışık yansıtır.
+`envMapIntensity` 1,0 yerine 0,18 yapıldı; aydınlatmayı artık kamera ışıkları
+belirliyor, dolayısıyla her açıdan aynı.
+
+**Denenip geri alınan:** serbest (trackball) döndürme. `camera.up` her karede
+kameranın kendi yukarı eksenine oturtulunca kutup kilidi kalkıyordu, teknik
+olarak çalıştı; ama kullanıcı denetimin zorlaştığını bildirdi: sabit bir
+yukarı ekseni olmayınca model yana yatıyor ve kullanıcı yönünü kaybediyor.
+Kutup kilidi aslında bir yön duygusu sağlıyor.
+
+### 24.5 Segment renkleri (iki kez yanlış yapıldı)
+
+1. İlk sürüm parlaklığı -0,25...+0,25 kaydırıyordu; her lobun ilk segmentleri
+   ana tondan **koyu** çıkıyor, siyah zeminde %28 saydamlıkla görünmüyordu.
+2. İkinci sürüm bunu düzeltmek için **tüm kanalları** yukarı çekti. Parlaklık
+   düzeldi ama renkler beyaza kayıp **doygunluğunu** kaybetti, soluk pastel.
+
+Doğrusu RGB'de değil **HSV'de** çalışmak: ton ve doygunluk korunur, yalnızca
+parlaklık değişir. Ölçülen sonuç: doygunluk 0,64-0,84, parlaklık 0,62-1,00.
+
+---
+
+## 25. Başarım ölçümü
+
+### 25.1 Rapordaki beş hata
+
+Gerçek bir hastanın raporu incelendiğinde beş ayrı sorun çıktı ve hepsi
+düzeltildi:
+
+| Sorun | Sebep | Çözüm |
+|---|---|---|
+| `Hacim 0,00 cm³` ama `çap 7,3 mm` | `trimesh.volume` yalnızca **kapalı** yüzeyde doğru; 7 mm'lik lezyonda marching cubes kapalı yüzey üretemiyor | Hacim **vokselden** hesaplanıyor |
+| Bayat ölçüm riski | Mesh klasörü hastalar arasında temizlenmiyordu; tümörü olmayan hastada önceki hastanın `tumor.stl` dosyası okunabilirdi | Her çalıştırmada temizleniyor |
+| `segment_sag_S1`, `airway` | Ad eşlemesi yalnızca `app.py` içindeydi | `src/analysis/yapi_adlari.py` |
+| Model çıkarılmış lobu var gibi gösterir | §22 sonrası artık göstermiyor | Metin güncellendi |
+| Tabloda Sol üst lob 377 cm³ | Üstte gösterilmiyor derken tabloda listeleniyordu | Saptanmadı, dokusu komşuya dahil edildi |
+
+### 25.2 Ölçüm betiği
+
+`scripts/basarim_olcumu.py` güncel yapılandırmayla tüm metrikleri tek koşuda
+üretir. İki tür ortalama raporlanır çünkü **farklı şeyler söylerler**:
+
+- **hasta-makro**: her hastanın metriği ayrı hesaplanıp ortalanır; küçük
+  tümörlü hastalar büyüklerle eşit ağırlıkta olur. Literatürde standart.
+- **havuz-mikro**: tüm hastaların TP/FP/FN değerleri toplanıp tek metrik
+  hesaplanır; büyük tümörler ağır basar.
+
+> **Not:** segmentasyonda **Dice ve F1 aynı metriktir** --
+> `2TP / (2TP + FP + FN)`. Ayrı iki sayı olarak raporlamak yanıltıcı olur.
+
+Özgüllük akciğer maskesi **içinde** hesaplanır; tüm hacim üzerinden
+hesaplansaydı arka plan hacmi ezip her ayarda 0,999 verirdi.
 
 ---
 

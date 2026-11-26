@@ -1152,3 +1152,139 @@ eklemek veriyi çoğaltmaz, etiketin tanımını değiştirir.
 Bu sistem otomatik segmentasyon ve derin öğrenme tabanlı tümör tahmini üretir.
 Üretilen ölçümler ve görselleştirmeler **tanı aracı değildir**; hekim
 değerlendirmesi gereklidir.
+
+---
+
+## C.12 Yanlış pozitifler için hiler bölge kuralı — elendi
+
+Karar eşiği düşürülünce ortaya çıkan yanlış pozitif odakların hiler bölgede
+(bronş ve damarların yoğun olduğu merkez) toplandığı düşünülmüştü. Anatomik
+bir dışlama kuralı yazmak mantıklı görünüyordu.
+
+Önce ölçüldü: her tahmin bileşeni için **merkezilik** (bileşen merkezinin
+akciğer merkezine uzaklığı / akciğer yarıçapı) hesaplandı.
+
+| | Gerçek tümör | Sahte leke |
+|---|---|---|
+| Merkezilik (medyan) | 0,538 | 0,475 |
+
+**Ayrım yok.** Yanlış pozitifler hiler bölgede toplanmıyor, akciğere dağılmış
+durumda. Kural yazılsaydı hem boşa çalışılmış hem de gerçek perihiler
+tümörler kayırılmış olurdu.
+
+Aynı ölçümde asıl ayırt edici bulundu: lekenin **maksimum olasılığı**
+(gerçek 0,970 / sahte 0,214). Kabul edilen yöntem histerezis eşikleme oldu
+(MİMARİ §21).
+
+## C.13 Damar maskesini aşındırarak inceltme — elenen ilk tasarım
+
+Cerrah damarların kalın göründüğünü söyleyince ilk akla gelen çözüm maskeyi
+morfolojik olarak aşındırmaktı. Ölçümle karşılaştırıldı:
+
+| Yöntem | Hacim | Maskenin damar yoğunluğunda olan kısmı |
+|---|---|---|
+| Ham | 103 cm³ | %26 |
+| Aşındırma 1 voksel | 27 cm³ | %69 |
+| Aşındırma 2 voksel | 4 cm³ | %98 |
+| HU eşiği (ölçülen) | 43 cm³ | %61 |
+
+Aşındırma **kör bir işlemdir**: kalın ve ince damarı aynı oranda kırpar, iki
+voksellik aşındırma ağacın neredeyse tamamını yok eder (103 → 4 cm³).
+HU eşiği ise her vokselde görüntüye bakar, kalın damarın merkezine
+dokunmazken çeperdeki parankimi atar.
+
+Kabul edilen yöntem HU eşiği oldu; eşik sabit değil, her hastada lümen ile
+parankimin orta noktası olarak **ölçülür** (MİMARİ §23).
+
+---
+
+## D.9 Eksik lobun modellenmesi
+
+Lob hacim denetimi (§D.6) bir lobu saptayamadığında artık yalnızca uyarmıyor,
+**modeli düzeltiyor**: o lobun maskesi boşaltılıyor ve vokselleri aynı
+taraftaki sağlam komşuya devrediliyor. Sahnede çıkarılmış lob görünmüyor,
+segmentleri de üretilmiyor.
+
+Vokseller silinmiyor çünkü o doku gerçek: rezeksiyonlu hastada beş lobun da
+ortalama yoğunluğu normal parankim değerinde (−685…−774 HU). Silmek, var olan
+dokuyu ekrandan kaldırmak olurdu.
+
+Gerçek hastada doğrulandı: sol üst lob 392 → 0 cm³, sol alt lob 716 → 1108 cm³,
+toplam 3075 cm³ değişmedi.
+
+## D.10 Damar maskelerinin görüntüye oturtulması
+
+TotalSegmentator'ın damar maskesi gerçek damarın dışına taşıyor. Sınırdan
+içeri HU profili: sınırın hemen içindeki kabukta medyan −526 HU ve yalnızca
+%6,8 damar yoğunluğunda. Akciğer içinde maske hacminin %26'sı damar.
+
+Maske içinde kalıp ölçülen eşiğin altında olan vokseller atılıyor; arter
+195 → 138 cm³, ven 214 → 156 cm³.
+
+---
+
+## F.12 Arter/ven ayrımının doğruluğu tek tek damar düzeyinde bilinmiyor
+
+Bronkoarteriyel eşleşme kuralıyla yapılan bağımsız doğrulama ayrımın
+**ortalamada** doğru olduğunu gösteriyor (arter hava yoluna 6,1 mm, ven
+10,9 mm, p < 0,001). Ancak etki büyüklüğü +0,308, yani dağılımlar örtüşüyor:
+tek tek damar düzeyinde yanlış etiketler olabilir.
+
+Bu yüzden ölçüm raporlanıyor ama **düzeltme amacıyla kullanılmıyor** —
+"hava yoluna uzak olan arteri vene çevir" gibi bir kural doğru etiketleri de
+bozardı.
+
+## F.13 Tümör tespiti eşiğin sınırında olabilir
+
+Gerçek bir hastada tespit edilen lezyon 20 voksel çıktı — gürültü eşiğimiz
+tam olarak 20 voksel. Hacim 18 mm³ ama en uzun eksen 7,3 mm, yani ince ve
+uzun bir yapı; tümörler genelde kompakt olur.
+
+Sistem bu tür düşük güvenli bulguları **gizlemiyor** (göğüs cerrahisi
+danışmanımızın talimatı: "yanlış da olsa göstersin, yorumlamayı biz
+yaparız"), ancak rapor şu an güven düzeyi belirtmiyor. Eklenmesi planlanıyor.
+
+---
+
+## H.14 "Model gerçekten hastanın BT'sinden mi çiziyor, yoksa ortalama bir
+akciğer mi üretiyor?"
+
+Bu soru proje içinde de soruldu ve **deneyle** yanıtlandı.
+
+Sağlam bir hastanın BT'sinde sağ orta lobun bölgesi yumuşak doku değerine
+(+40 HU) boyandı — yani görüntüde orada akciğer kanıtı bırakılmadı — ve
+TotalSegmentator yeniden çalıştırıldı:
+
+| Lob | Önce | Sonra |
+|---|---|---|
+| Sağ orta (silinen) | 660 cm³ | **22 cm³ (−%97)** |
+| Diğer dört lob | — | değişim 0 ile −2% |
+
+Model ortalama anatomi çizmiyor olsaydı orta lob yerinde dururdu. **Karar
+görüntüden geliyor.**
+
+Peki rezeksiyonlu hastada neden olmayan lob çizildi? Çünkü gerçek lobektomide
+boşluk boş kalmaz: komşu akciğer genişleyip orayı doldurur. Ağ oraya bakar,
+gerçekten akciğer görür (doğru), ama beş lob sınıfından birine atamak zorunda
+olduğu için yanlış lobu seçer. Sorun **uydurulmuş doku değil, yanlış
+etiketlenmiş gerçek doku**.
+
+## H.15 "Damarlar anatomik olarak bu kadar kalın değil"
+
+Doğru, ve ölçümle doğrulandı. İlk iki ölçümümüz yanlış soruyu soruyordu
+(maskenin içine bakıyordu); doğru soru maskenin sınırının görüntüde nereye
+oturduğuydu. Sınırın hemen içindeki kabuk %93 oranında parankim yoğunluğunda
+çıktı.
+
+Çözüm maskeyi kör biçimde aşındırmak değil, her vokselde görüntüye bakmak
+oldu. Eşik hastadan ölçülüyor, bu yüzden kontrastsız çekimlerde de çalışır.
+
+## H.16 "Dice 0,31 düşük değil mi? Neden F1 skoru da vermiyorsunuz?"
+
+Segmentasyonda **Dice ve F1 aynı metriktir**: `2TP / (2TP + FP + FN)`.
+İkisini ayrı sayılar olarak raporlamak yanıltıcı olurdu.
+
+Dice'ın tek başına yanıltıcı olduğu doğru, ama sebebi başka: küçük bir
+nesnede sınırı birkaç milimetre şaşırmak Dice'ı orantısız cezalandırır ve
+fazla boyama paydayı şişirir. Bu yüzden klinik olarak anlamlı iki metrik daha
+hesaplanıyor: **lezyon tespit oranı** ve **hacim hatası** (MİMARİ §25).
