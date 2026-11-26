@@ -1288,3 +1288,20 @@ Dice'ın tek başına yanıltıcı olduğu doğru, ama sebebi başka: küçük b
 nesnede sınırı birkaç milimetre şaşırmak Dice'ı orantısız cezalandırır ve
 fazla boyama paydayı şişirir. Bu yüzden klinik olarak anlamlı iki metrik daha
 hesaplanıyor: **lezyon tespit oranı** ve **hacim hatası** (MİMARİ §25).
+
+## H.17 "Guncel Dice kac?"
+
+**0,4195** (hasta-makro, 13 hastalik dogrulama seti, guncel yapilandirma:
+karar esigi 0,05 + histerezis cekirdegi 0,20 + lob maskesi filtresi).
+
+Belgenin onceki bolumlerinde gecen **0,3135**, lob maskesi filtresi
+uygulanmadan ve histerezis eklenmeden once olculmustu; tarihsel kayit olarak
+birakildi. Ayni kosulda olculmus `argmax` degeri 0,3046'dir, yani
+karsilastirma tutarlidir.
+
+Diger metrikler: duyarlilik 0,476 - kesinlik 0,537 - IoU 0,287 -
+lezyon tespiti %81,2 - hasta basina 2,5 yanlis pozitif.
+
+**Uyari:** bu rakam iyimserdir; her iki esik de ayni dogrulama setinde
+secildi. Benzer bir leave-one-out cezasi varsayilirsa durust tahmin 0,40
+civarindadir.

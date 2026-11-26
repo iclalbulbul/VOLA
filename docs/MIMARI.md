@@ -1886,6 +1886,69 @@ düzeltildi:
 Özgüllük akciğer maskesi **içinde** hesaplanır; tüm hacim üzerinden
 hesaplansaydı arka plan hacmi ezip her ayarda 0,999 verirdi.
 
+### 25.3 Ölçülen başarım
+
+13 hastalık doğrulama seti, 16 lezyon. Dört ayar aynı koşuda ölçüldü.
+
+#### Güncel yapılandırma (eşik 0,05 + çekirdek 0,20)
+
+| Metrik | hasta-makro | havuz-mikro |
+|---|---|---|
+| **Dice / F1** | **0,4195** (±0,208) | **0,4557** |
+| IoU (Jaccard) | 0,2867 | — |
+| Duyarlılık (recall) | 0,4759 | 0,3634 |
+| Kesinlik (precision) | 0,5369 | 0,6108 |
+| Özgüllük (akciğer içinde) | 0,9987 | — |
+| Dice aralığı | 0,0149 – 0,6753 | — |
+| Lezyon tespiti (≥1 voksel) | %81,2 | — |
+| Lezyon tespiti (≥%10) | %75,0 | — |
+| Yanlış pozitif / hasta | 2,5 | — |
+| Hacim tahmin/gerçek (medyan) | 0,689 | — |
+
+#### Ayarların karşılaştırması
+
+| Ayar | Dice | Duyarlılık | Kesinlik | Tespit (≥%10) | YP/hasta |
+|---|---|---|---|---|---|
+| **0,05 + çekirdek 0,20** | **0,4195** | 0,4759 | 0,5369 | %75,0 | **2,5** |
+| 0,05 çekirdeksiz | 0,4121 | 0,4759 | 0,4794 | %75,0 | 5,0 |
+| 0,10 + çekirdek 0,20 | 0,3771 | 0,4007 | 0,5580 | %68,8 | 2,6 |
+| 0,50 (`argmax`, eski) | 0,3046 | 0,2580 | 0,5593 | %56,2 | 1,5 |
+
+**Histerezisin etkisi net:** çekirdek eşiği duyarlılığa **hiç dokunmadan**
+(0,4759 → 0,4759) kesinliği 0,479'dan 0,537'ye çıkarıyor ve yanlış pozitifleri
+yarıya indiriyor. Dice kazancı küçük (+0,007) ama kazanç Dice'ta değil,
+kullanılabilirlikte.
+
+**`argmax`'tan bugüne:** Dice 0,3046 → 0,4195 (**+%38 göreli**), lezyon
+tespiti %56,2 → %75,0. Asıl kazanç duyarlılıkta: 0,258 → 0,476.
+
+#### Önceki rakamla farkın sebebi
+
+Daha önce raporlanan **0,3135**, lob maskesi filtresi **uygulanmadan**
+ölçülmüştü. TotalSegmentator lob maskeleriyle akciğer dışı tahminler
+elendiğinde kesinlik yükseliyor ve Dice buna bağlı olarak artıyor. Aynı
+koşulda ölçülmüş `argmax` değeri de 0,2828 yerine 0,3046 çıkıyor — yani
+karşılaştırma tutarlı, taban da birlikte yükseldi.
+
+#### Seçim yanlılığı
+
+**0,4195 iyimser bir rakamdır.** Hem karar eşiği (0,05) hem çekirdek eşiği
+(0,20) bu doğrulama setinde seçildi ve aynı sette raporlanıyor. Yalnızca
+karar eşiği için daha önce leave-one-out tahmini hesaplanmıştı ve ceza
+−0,014 çıkmıştı (0,3278 → 0,3135). Benzer bir ceza varsayılırsa **dürüst
+tahmin 0,40 civarındadır**. Kesin rakam için leave-one-out'un iki eşik
+üzerinde birlikte koşturulması gerekir; henüz yapılmadı.
+
+#### Özgüllüğün yorumu
+
+0,9987 yüksek görünüyor ama **tek başına anlamsızdır**: akciğer içinde bile
+tümör olmayan voksel sayısı tümörlüden binlerce kat fazla. Burada yalnızca
+"model akciğeri baştan aşağı tümör diye boyamıyor" bilgisini verir. Klinik
+olarak anlamlı olan kesinlik, duyarlılık ve hasta başına yanlış pozitif
+sayısıdır.
+
+Kod: `scripts/basarim_olcumu.py` · çıktı: `outputs/basarim_olcumu.json`
+
 ---
 
 ## Sorumluluk notu
