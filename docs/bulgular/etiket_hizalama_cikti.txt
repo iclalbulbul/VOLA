@@ -1,0 +1,70 @@
+lung_001.nii.gz    tamam          ic     -56 HU  fark   +659  -> - cevrilince   +659
+lung_003.nii.gz    tamam          ic     +15 HU  fark   +764  -> - cevrilince   +764
+lung_004.nii.gz    tamam          ic     +21 HU  fark   +703  -> - cevrilince   +703
+lung_005.nii.gz    tamam          ic      +6 HU  fark   +685  -> - cevrilince   +685
+lung_006.nii.gz    tamam          ic     -99 HU  fark   +608  -> - cevrilince   +608
+lung_009.nii.gz    tamam          ic     +30 HU  fark   +348  -> - cevrilince   +348
+lung_010.nii.gz    tamam          ic     +48 HU  fark   +686  -> - cevrilince   +686
+lung_014.nii.gz    tamam          ic     +34 HU  fark   +717  -> - cevrilince   +717
+lung_015.nii.gz    tamam          ic     -28 HU  fark   +648  -> - cevrilince   +648
+lung_016.nii.gz    etiket havada  ic    -679 HU  fark   +174  -> - cevrilince   +174  <==
+lung_018.nii.gz    tamam          ic    -236 HU  fark   +598  -> - cevrilince   +598
+lung_020.nii.gz    etiket havada  ic    -551 HU  fark   +301  -> z cevrilince   +322  <==
+lung_022.nii.gz    supheli        ic    -368 HU  fark   +151  -> z cevrilince   +593
+lung_023.nii.gz    tamam          ic    -442 HU  fark   +324  -> - cevrilince   +324
+lung_025.nii.gz    tamam          ic     -73 HU  fark   +694  -> - cevrilince   +694
+lung_026.nii.gz    tamam          ic     +33 HU  fark   +437  -> - cevrilince   +437
+lung_027.nii.gz    tamam          ic     +24 HU  fark   +642  -> - cevrilince   +642
+lung_028.nii.gz    tamam          ic     -10 HU  fark   +491  -> - cevrilince   +491
+lung_029.nii.gz    tamam          ic    -270 HU  fark   +478  -> - cevrilince   +478
+lung_031.nii.gz    tamam          ic    -347 HU  fark   +389  -> - cevrilince   +389
+lung_033.nii.gz    tamam          ic    -184 HU  fark   +441  -> - cevrilince   +441
+lung_034.nii.gz    tamam          ic      -3 HU  fark   +689  -> - cevrilince   +689
+lung_036.nii.gz    tamam          ic    -137 HU  fark   +497  -> - cevrilince   +497
+lung_037.nii.gz    tamam          ic    -124 HU  fark   +523  -> - cevrilince   +523
+lung_038.nii.gz    tamam          ic    -450 HU  fark   +391  -> - cevrilince   +391
+lung_041.nii.gz    tamam          ic     -17 HU  fark   +628  -> - cevrilince   +628
+lung_042.nii.gz    etiket havada  ic    -615 HU  fark   +237  -> - cevrilince   +237  <==
+lung_043.nii.gz    etiket havada  ic    -662 HU  fark   +162  -> - cevrilince   +162  <==
+lung_044.nii.gz    etiket havada  ic    -514 HU  fark   +206  -> - cevrilince   +206  <==
+lung_045.nii.gz    tamam          ic    -120 HU  fark   +662  -> - cevrilince   +662
+lung_046.nii.gz    tamam          ic     -14 HU  fark   +806  -> - cevrilince   +806
+lung_047.nii.gz    tamam          ic     -31 HU  fark   +767  -> - cevrilince   +767
+lung_048.nii.gz    tamam          ic    -323 HU  fark   +330  -> - cevrilince   +330
+lung_049.nii.gz    tamam          ic    -248 HU  fark   +537  -> - cevrilince   +537
+lung_051.nii.gz    tamam          ic     -22 HU  fark   +756  -> - cevrilince   +756
+lung_053.nii.gz    tamam          ic     +37 HU  fark   +163  -> - cevrilince   +163
+lung_054.nii.gz    tamam          ic     -96 HU  fark   +724  -> - cevrilince   +724
+lung_055.nii.gz    tamam          ic    -104 HU  fark   +711  -> - cevrilince   +711
+lung_057.nii.gz    tamam          ic    -444 HU  fark   +384  -> - cevrilince   +384
+lung_058.nii.gz    tamam          ic    -373 HU  fark   +476  -> - cevrilince   +476
+lung_059.nii.gz    tamam          ic    -432 HU  fark   +390  -> - cevrilince   +390
+lung_061.nii.gz    tamam          ic     -48 HU  fark   +560  -> - cevrilince   +560
+lung_062.nii.gz    tamam          ic     -33 HU  fark   +778  -> - cevrilince   +778
+lung_064.nii.gz    tamam          ic     +24 HU  fark   +535  -> - cevrilince   +535
+lung_065.nii.gz    tamam          ic     -47 HU  fark   +748  -> - cevrilince   +748
+lung_066.nii.gz    tamam          ic      +8 HU  fark   +697  -> - cevrilince   +697
+lung_069.nii.gz    tamam          ic    -296 HU  fark   +536  -> - cevrilince   +536
+lung_070.nii.gz    tamam          ic    -156 HU  fark   +736  -> - cevrilince   +736
+lung_071.nii.gz    tamam          ic    -122 HU  fark   +766  -> - cevrilince   +766
+lung_073.nii.gz    tamam          ic    -330 HU  fark   +449  -> - cevrilince   +449
+lung_074.nii.gz    tamam          ic     -31 HU  fark   +778  -> - cevrilince   +778
+lung_075.nii.gz    etiket havada  ic    -528 HU  fark   +317  -> - cevrilince   +317  <==
+lung_078.nii.gz    tamam          ic    -282 HU  fark   +489  -> - cevrilince   +489
+lung_079.nii.gz    tamam          ic    -493 HU  fark   +228  -> - cevrilince   +228
+lung_080.nii.gz    etiket havada  ic    -562 HU  fark   +207  -> - cevrilince   +207  <==
+lung_081.nii.gz    tamam          ic    -327 HU  fark   +346  -> - cevrilince   +346
+lung_083.nii.gz    etiket havada  ic    -550 HU  fark   +314  -> - cevrilince   +314  <==
+lung_084.nii.gz    tamam          ic    -186 HU  fark   +615  -> - cevrilince   +615
+lung_086.nii.gz    tamam          ic    -479 HU  fark   +358  -> - cevrilince   +358
+lung_092.nii.gz    tamam          ic    -215 HU  fark   +646  -> - cevrilince   +646
+lung_093.nii.gz    etiket havada  ic    -560 HU  fark   +273  -> - cevrilince   +273  <==
+lung_095.nii.gz    tamam          ic    -322 HU  fark   +552  -> - cevrilince   +552
+lung_096.nii.gz    BOZUK          ic    -896 HU  fark     +4  -> z cevrilince   +512  <==
+
+  BOZUK            1 vaka
+  etiket havada    9 vaka
+  supheli          1 vaka
+  tamam           52 vaka
+
+toplam 63 vaka -> outputs/etiket_hizalama.csv
