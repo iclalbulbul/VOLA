@@ -144,3 +144,27 @@ def main(argv) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv))
+
+
+# ---------------------------------------------------------------------------
+# RELEASE'E YUKLERKEN DIKKAT
+# ---------------------------------------------------------------------------
+#
+# 1. VARLIK ID'LERI IKI FARKLI BICIMDE GELIYOR.
+#    `gh release view --json assets` komutu `.id` alaninda GraphQL node_id'si
+#    dondurur ("RA_kwDOURVuKc4rZyQK"), REST API'nin DELETE/PATCH icin
+#    bekledigi sayisal id'yi degil. Bu karistirildi ve YENI yuklenen varlik
+#    silindi (25 dakikalik yukleme bosa gitti).
+#
+#    Dogrusu:  gh api repos/<sahip>/<repo>/releases/<id>/assets --jq '.[].id'
+#
+# 2. ONCE YUKLE, SONRA SIL, EN SON ADLANDIR.
+#    `gh release upload --clobber` eski varligi UPLOAD'DAN ONCE siliyor;
+#    yukleme koparsa release indirilebilir dosyasiz kaliyor (bu da yasandi).
+#    800 MB'lik yukleme bu baglantida ~25 dakika suruyor ve HTTP 408
+#    verebiliyor, yani kopma ihtimali gercek.
+#
+#    Guvenli sira:
+#      a) yeni dosyayi GECICI adla yukle      (release bu sirada saglam kalir)
+#      b) eski varligi sayisal id ile sil
+#      c) yeni varligi PATCH ile dogru ada cevir
